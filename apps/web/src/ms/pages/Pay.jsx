@@ -123,6 +123,9 @@ function formatTimePart(iso) {
 
 function explainPayError(err, paymentsMock, phase = "start") {
   const message = err?.message && !/^bad request$/i.test(err.message) ? err.message : "";
+  if (err?.status === 401 || /sign in required|unauthorized/i.test(message)) {
+    return "Could not start purchase — sign in again, then retry payment.";
+  }
   if (/payment cancelled/i.test(message)) {
     return "Payment was cancelled. You can try again when ready.";
   }
@@ -477,9 +480,12 @@ export default function Pay() {
         navigate(nextAfterToken(booking), { replace: true });
         return;
       }
-      if (err.status === 401 && /sign in required/i.test(err.message || "")) {
+      if (
+        err.status === 401 ||
+        /sign in required|unauthorized|authentication/i.test(err.message || "")
+      ) {
         setAuthOpen(true);
-        setError("Sign in again to pay the token.");
+        setError("Sign in again to start payment. Your session may have expired.");
         return;
       }
       // After a gateway charge, try sync once before showing an error.

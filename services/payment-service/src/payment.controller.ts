@@ -16,7 +16,7 @@ import { currentUser, requireRoles } from "./lib/auth";
 export class PaymentController {
   constructor(private readonly payments: PaymentEngine) {}
 
-  @Post("v1/payments/orders")
+  @Post(["v1/payments/orders", "api/payments/create-order"])
   order(
     @Req() req: Request,
     @Body() body: { bookingId?: string; kind?: PaymentKind }
@@ -29,7 +29,7 @@ export class PaymentController {
     );
   }
 
-  @Post("v1/payments/verify")
+  @Post(["v1/payments/verify", "api/payments/verify"])
   verify(
     @Req() req: Request,
     @Body()

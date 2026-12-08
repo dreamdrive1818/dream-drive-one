@@ -832,7 +832,12 @@ export class IdentityService {
         ip,
       });
       void this.audit({ actorId: user.id, action: "auth.login", entityId: user.id, ip });
-      return { token: fb.idToken, user };
+      // Prefer long-lived app sessions over short Firebase ID tokens so checkout
+      // POSTs keep working after cached GETs still look signed-in.
+      return {
+        token: mintSessionToken({ email: user.email, uid: user.firebaseUid }),
+        user,
+      };
     } catch (err) {
       const existing = await prisma.user.findUnique({
         where: { email: email.toLowerCase().trim() },
@@ -908,7 +913,10 @@ export class IdentityService {
       ip,
     });
     await this.audit({ actorId: user.id, action: "auth.register", entityId: user.id, ip });
-    return { token: fb.idToken, user };
+    return {
+      token: mintSessionToken({ email: user.email, uid: user.firebaseUid }),
+      user,
+    };
   }
 
   async loginWithDevEmail(emailRaw: string, ip?: string) {

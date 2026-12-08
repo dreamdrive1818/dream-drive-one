@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "http";
 import { request as httpRequest } from "http";
 import { request as httpsRequest } from "https";
 import { URL } from "url";
+import { parseSessionToken } from "./session-token";
 
 type UserCtx = {
   id: string;
@@ -38,6 +39,7 @@ function urls() {
 
 function targetFor(path: string): string {
   const u = urls();
+  if (path.startsWith("/api/payments")) return u.payment;
   if (path.startsWith("/v1/me/bookings")) return u.booking;
   if (path.startsWith("/v1/me/invoices") || path.startsWith("/v1/me/wallet")) return u.payment;
   if (
@@ -141,6 +143,16 @@ async function resolveUser(authHeader?: string): Promise<UserCtx | null> {
       firebaseUid: `dev:${email}`,
       email,
       fullName: email.split("@")[0],
+    });
+    if (user) cache.set(token, { at: Date.now(), user });
+    return user;
+  }
+
+  const session = parseSessionToken(token);
+  if (session) {
+    const user = await ensureUser({
+      firebaseUid: session.uid,
+      email: session.email,
     });
     if (user) cache.set(token, { at: Date.now(), user });
     return user;
@@ -281,7 +293,9 @@ export function attachGatewayProxy(app: INestApplication) {
   const http = app.getHttpAdapter().getInstance();
   http.use(async (req: IncomingMessage & { originalUrl?: string; ip?: string }, res: ServerResponse, next: () => void) => {
     const path = req.originalUrl?.split("?")[0] ?? req.url?.split("?")[0] ?? "";
-    if (!path.startsWith("/v1")) return next();
+    const isV1 = path.startsWith("/v1");
+    const isApiPayments = path.startsWith("/api/payments");
+    if (!isV1 && !isApiPayments) return next();
     if (path.startsWith("/v1/internal")) {
       res.statusCode = 404;
       res.end(JSON.stringify({ error: "not found" }));
@@ -301,7 +315,8 @@ export function attachGatewayProxy(app: INestApplication) {
     } catch {
       user = null;
     }
-    if (!isPublic(path, method) && !user) {
+    const requiresAuth = (isV1 && !isPublic(path, method)) || isApiPayments;
+    if (requiresAuth && !user) {
       res.statusCode = 401;
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ error: "Sign in required" }));
