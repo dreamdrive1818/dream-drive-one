@@ -81,7 +81,11 @@ export class AuthMiddleware implements NestMiddleware {
 
   async use(req: Request, res: Response, next: NextFunction) {
     const path = (req.originalUrl ?? req.url ?? "").split("?")[0];
-    if (!path.startsWith("/v1")) return next();
+    const isV1 = path.startsWith("/v1");
+    const isApiPayments = path.startsWith("/api/payments");
+    // Still resolve Bearer for compatibility aliases under /api/payments/* so
+    // customer tokens are not dropped before currentUser() runs.
+    if (!isV1 && !isApiPayments) return next();
     if (path.startsWith("/v1/internal")) {
       res.status(404).json({ error: "not found" });
       return;
@@ -140,7 +144,8 @@ export class AuthMiddleware implements NestMiddleware {
       }
     }
 
-    if (!isPublic(path) && !user) {
+    const requiresAuth = (isV1 && !isPublic(path)) || isApiPayments;
+    if (requiresAuth && !user) {
       res.status(401).json({ error: "Sign in required" });
       return;
     }
