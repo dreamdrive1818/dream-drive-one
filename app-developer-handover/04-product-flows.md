@@ -70,7 +70,7 @@ sequenceDiagram
   participant API
   participant Admin as Admin staff
   participant Lee as Leegality
-  App->>API: POST /v1/kyc/uploads (DL, Aadhaar/Address, Selfie)
+  App->>API: POST /v1/kyc/uploads (DL, ID card front+back / Address, Selfie)
   API-->>App: { url, kind }
   App->>API: POST /v1/kyc/submit
   API-->>App: case SUBMITTED
@@ -152,5 +152,5 @@ Poll or pull-to-refresh. Staff replies appear as messages with `internal: false`
 - Mark payment success from Razorpay UI without `GET /v1/payments/:id` → `SUCCESS`.
 - Skip quote expiry / hold expiry.
 - Call admin or internal URLs.
-- Store Aadhaar/PAN after submit (API stores hashes only).
+- Store full ID number / PAN after submit (API stores hashes only). Never show “Aadhaar” in UI — see [09-kyc-replace-aadhaar-wording.md](09-kyc-replace-aadhaar-wording.md).
 - Treat WebView close as “agreement signed”.

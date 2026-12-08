@@ -152,9 +152,10 @@ NestJS (typical):
 | `POST /v1/uploads` | Bearer | 8 MB | Cloudinary folders |
 | `POST /v1/public/uploads` | Public, rate limited | 8 MB | Testimonials folder only |
 
-KYC kinds: `AADHAAR`, `PAN`, `DL`, `SELFIE`, `ADDRESS`.
+KYC kinds: `AADHAAR` / `AADHAAR_FRONT` / `AADHAAR_BACK`, `PAN`, `DL`, `SELFIE`, `ADDRESS`.
 
-Self-drive required: **DL + (Aadhaar or address proof) + selfie with ID**.
+Self-drive required: **DL + (ID card front & back, or address proof) + selfie with ID**.  
+Customer UI must say **ID card** / **ID number** — never “Aadhaar”. API field names stay `aadhaarNumber` / `aadhaarLast4` ([09-kyc-replace-aadhaar-wording.md](09-kyc-replace-aadhaar-wording.md)).
 
 ## Razorpay
 

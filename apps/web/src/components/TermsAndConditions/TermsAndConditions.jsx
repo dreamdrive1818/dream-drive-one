@@ -13,7 +13,7 @@ const TermsAndConditions = () => {
         <section>
           <h2>1. General Terms</h2>
           <p>
-            This agreement is made between <strong>Subham Keshri</strong> and <strong>Pooja Kumari</strong> (partners of Dream Drive Pvt. Ltd.) and the Customer renting the vehicle.
+            This agreement is made between <strong>Dream Drive Pvt. Ltd.</strong> and the Customer renting the vehicle.
           </p>
         </section>
 
