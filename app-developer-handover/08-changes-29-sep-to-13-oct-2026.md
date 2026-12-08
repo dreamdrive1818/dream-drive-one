@@ -171,17 +171,17 @@ Customers get `dateOfBirth` saved automatically after the essentials step.
 
 ---
 
-## 8. KYC: Aadhaar front and back
+## 8. KYC: ID card front and back
 
-New document kinds for `POST /v1/kyc/uploads`: **`AADHAAR_FRONT`** and **`AADHAAR_BACK`** (`AADHAR_FRONT` / `AADHAR_BACK` spellings are also accepted).
+New document kinds for `POST /v1/kyc/uploads`: **`AADHAAR_FRONT`** and **`AADHAAR_BACK`** (`AADHAR_FRONT` / `AADHAR_BACK` spellings are also accepted). **UI labels must say “ID card front/back”, not Aadhaar** — see [09-kyc-replace-aadhaar-wording.md](09-kyc-replace-aadhaar-wording.md).
 
 Self-drive KYC is complete when it has all of:
 
 - `DL` (driving licence)
-- **Aadhaar** — either both `AADHAAR_FRONT` and `AADHAAR_BACK`, or the old single `AADHAAR`, **or** `ADDRESS` proof
+- **ID card** — either both `AADHAAR_FRONT` and `AADHAAR_BACK`, or the old single `AADHAAR`, **or** `ADDRESS` proof
 - `SELFIE`
 
-Missing Aadhaar now reads: `Aadhaar front and back, or address proof, is required`. Ask for two photos (front and back) in the app.
+Missing ID proof now reads: `ID card front and back, or address proof, is required`. Ask for two photos (front and back) in the app.
 
 ---
 
@@ -252,5 +252,5 @@ These shipped in the same period but don't change the customer API:
 - [ ] Add forgot / reset password screens (if password login is offered).
 - [ ] Hide login methods that are off in `config.auth`.
 - [ ] Prefill DOB from `/v1/me`; respect `nameLocked`.
-- [ ] KYC: upload Aadhaar front and back separately.
+- [ ] KYC: upload ID card front and back separately (`AADHAAR_FRONT` / `AADHAAR_BACK`); no “Aadhaar” in UI ([09](09-kyc-replace-aadhaar-wording.md)).
 - [ ] Optional: home getaways section.

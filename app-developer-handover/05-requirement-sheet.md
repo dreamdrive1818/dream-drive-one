@@ -26,7 +26,7 @@ Use this as the UAT checklist. A screen is done only when **API behaviour** matc
 | C-10 | Register push token after login | P1 | `POST /v1/me/devices` |
 | C-11 | Force-update gate vs `EXPO_PUBLIC_MIN_APP_VERSION` | P1 | Old build blocked with store link |
 | C-12 | Accessibility: 44pt targets, labels on inputs | P2 | TalkBack/VoiceOver on login + checkout |
-| C-13 | Do not log tokens, OTP, Aadhaar, PAN | P0 | Crash reports redacted |
+| C-13 | Do not log tokens, OTP, ID number, PAN | P0 | Crash reports redacted; never show “Aadhaar” in customer UI ([09](09-kyc-replace-aadhaar-wording.md)) |
 
 ---
 
@@ -48,7 +48,7 @@ Use this as the UAT checklist. A screen is done only when **API behaviour** matc
 | S-12 | Create booking | Hold vehicle | `POST /v1/bookings` | Shows `publicId` + pay CTA + hold timer |
 | S-13 | Pay | Razorpay with server `keyId`/`orderId`/`amountPaise` | `payments/orders`, `verify`, `GET payments/:id` | Booking status advances without client guess |
 | S-14 | Pay fail | Retry / new order | same | Duplicate success does not double-charge (server idempotent) |
-| S-15 | KYC | DL + Aadhaar/address + selfie; kinds enum | `kyc/uploads`, `kyc/submit`, `me/kyc` | 400 messages shown; reusable path works |
+| S-15 | KYC | DL + ID card (front/back) or address + selfie; kinds enum; **no “Aadhaar” in UI** ([09](09-kyc-replace-aadhaar-wording.md)) | `kyc/uploads`, `kyc/submit`, `me/kyc` | 400 messages shown; reusable path works; UI says “ID card” |
 | S-16 | Agreement | PDF + open `signUrl` | `me/agreements` | Status SIGNED only after API says so |
 | S-17 | Bookings list | All statuses, pull to refresh | `me/bookings` | Empty state if none |
 | S-18 | Booking detail | Timeline, driver, pay/KYC/sign CTAs by status | `bookings/:id` + socket | Cancel hidden after handover |
@@ -77,9 +77,9 @@ Use this as the UAT checklist. A screen is done only when **API behaviour** matc
 | OTP | 6 digits, 5 minute TTL |
 | Dates | `from` < `to`, not in the past, ≤ `maxDaysByType` |
 | KYC files | PDF/JPG/PNG/WebP, ≤ 8 MB |
-| Aadhaar | 12 digits |
+| ID number (`aadhaarNumber` API field) | 12 digits; label as **ID number**, not Aadhaar |
 | PAN | `ABCDE1234F` |
-| Self-drive docs | DL + (Aadhaar or ADDRESS) + SELFIE |
+| Self-drive docs | DL + (ID card front+back / legacy `AADHAAR` / ADDRESS) + SELFIE |
 | Ticket | subject + body required |
 | Review rating | 1–5 integer |
 

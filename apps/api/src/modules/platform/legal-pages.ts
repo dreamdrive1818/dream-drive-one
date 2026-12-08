@@ -2,7 +2,7 @@
  * Canonical legal CMS pages for Dream Drive.
  * Bump LEGAL_CONTENT_VERSION when bodies change so API bootstrap re-upserts them.
  */
-export const LEGAL_CONTENT_VERSION = "2026-11-19";
+export const LEGAL_CONTENT_VERSION = "2026-12-08";
 
 export type LegalPageSeed = {
   slug: string;
@@ -30,7 +30,7 @@ export const LEGAL_PAGES: LegalPageSeed[] = [
       "Full hire terms for Dream Drive self-drive and chauffeur car rentals in Ranchi, Jharkhand.",
     sortOrder: 1,
     body: `<p><em>Last updated: 19 November 2026</em></p>
-<p>These Terms and Conditions (“Terms”) form a binding agreement between <strong>Dream Drive</strong> (operated by its partners, including Subham Keshri and Pooja Kumari of Dream Drive Pvt. Ltd., “Company”, “we”, “us”) and the person who books, pays for, or drives a vehicle hired through our website, app, or branch (“Customer”, “you”). By creating an account, paying a booking token, completing KYC, or signing a rental agreement, you accept these Terms.</p>
+<p>These Terms and Conditions (“Terms”) form a binding agreement between <strong>Dream Drive</strong> (Dream Drive Pvt. Ltd., “Company”, “we”, “us”) and the person who books, pays for, or drives a vehicle hired through our website, app, or branch (“Customer”, “you”). By creating an account, paying a booking token, completing KYC, or signing a rental agreement, you accept these Terms.</p>
 
 <h2>1. Definitions</h2>
 <ul>

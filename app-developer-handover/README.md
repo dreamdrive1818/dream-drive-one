@@ -4,7 +4,7 @@
 **Audience:** Mobile / frontend app team  
 **Backend owner:** Dream Drive API team (this repo: `dream-drive-MS`)  
 **API version:** `/v1`  
-**Last updated:** 5 Sep 2026
+**Last updated:** 8 Dec 2026
 
 This folder is the **single pack** to share with an app developer when the live API is ready. The app talks **only** to the central API. Pricing, availability, KYC, payments, and booking status are decided on the server.
 
@@ -33,6 +33,7 @@ This folder is the **single pack** to share with an app developer when the live 
 | [06-screens-and-api-map.md](06-screens-and-api-map.md) | Which APIs each screen must call |
 | [07-go-live-checklist.md](07-go-live-checklist.md) | What you must send them + what they must finish |
 | [08-changes-29-sep-to-13-oct-2026.md](08-changes-29-sep-to-13-oct-2026.md) | API changes from 29 Sep to 13 Oct 2026 and what the app must update |
+| [09-kyc-replace-aadhaar-wording.md](09-kyc-replace-aadhaar-wording.md) | **Required:** replace customer-facing “Aadhaar” with “ID card” (API keys unchanged) |
 | [config.example.env](config.example.env) | Copy into Expo / app env. Fill live URLs before sharing |
 | [live-api.config.json](live-api.config.json) | Fill this **before** handing the pack to the app team |
 | [postman/DreamDrive-Customer-API.postman_collection.json](postman/DreamDrive-Customer-API.postman_collection.json) | Import in Postman / Thunder Client |
