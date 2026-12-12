@@ -23,6 +23,7 @@ import {
   kycValidUntil,
   KYC_KINDS,
   KYC_MAX_BYTES,
+  kycKindLabel,
   normalizeAadhaar,
   normalizeKind,
   normalizePan,
@@ -1167,7 +1168,9 @@ export class DocumentEngine {
     if (needs.length) {
       const missing = needs.filter((kind) => !incoming.some((d) => d.kind === kind));
       if (missing.length) {
-        throw new BadRequestException(`Re-upload required: ${missing.join(", ")}`);
+        throw new BadRequestException(
+          `Re-upload required: ${missing.map((kind) => kycKindLabel(kind)).join(", ")}`
+        );
       }
       return;
     }

@@ -40,6 +40,10 @@ export function normalizeKind(kind: string | undefined): KycKind {
     AADHAR_FRONT: "AADHAAR_FRONT",
     AADHAAR_BACK: "AADHAAR_BACK",
     AADHAR_BACK: "AADHAAR_BACK",
+    ID_FRONT: "AADHAAR_FRONT",
+    ID_BACK: "AADHAAR_BACK",
+    ID_CARD_FRONT: "AADHAAR_FRONT",
+    ID_CARD_BACK: "AADHAAR_BACK",
     PAN: "PAN",
     SELFIE: "SELFIE",
     SELFIE_WITH_ID: "SELFIE",
@@ -52,6 +56,66 @@ export function normalizeKind(kind: string | undefined): KycKind {
     throw new BadRequestException(`Unknown document kind. Use ${KYC_KINDS.join(", ")}`);
   }
   return kindName;
+}
+
+/** Staff / customer display labels — never show “Aadhaar” / “Adhar” in UI. */
+export function kycKindLabel(kind: string | undefined | null) {
+  const key = String(kind || "").trim().toUpperCase();
+  switch (key) {
+    case "AADHAAR":
+      return "ID card";
+    case "AADHAAR_FRONT":
+    case "AADHAR_FRONT":
+      return "ID card front";
+    case "AADHAAR_BACK":
+    case "AADHAR_BACK":
+      return "ID card back";
+    case "DL":
+      return "Driving licence";
+    case "PAN":
+      return "PAN";
+    case "SELFIE":
+      return "Selfie with ID";
+    case "ADDRESS":
+      return "Address proof";
+    default:
+      return key.replace(/_/g, " ") || "Document";
+  }
+}
+
+/**
+ * Map Zoho attachment field labels / filenames to KYC kinds.
+ * ID / Aadhaar fields are classified before DL so “aadhar_back_image” is never
+ * mistaken for a licence, and front/back stay distinct.
+ */
+export function classifyZohoKycKind(hintRaw: string | undefined | null): KycKind {
+  const hint = String(hintRaw ?? "").toLowerCase();
+  if (!hint.trim()) return "AADHAAR";
+
+  if (hint.includes("pan")) return "PAN";
+  if (hint.includes("selfie") || (hint.includes("self") && !hint.includes("licen"))) {
+    return "SELFIE";
+  }
+  if (hint.includes("address")) return "ADDRESS";
+
+  const isIdCard =
+    /aadha?a?r|adhaar|\badhar\b|\buid\b|identity|\bid[_\s-]?card\b|\bid[_\s-]?front\b|\bid[_\s-]?back\b/.test(
+      hint
+    );
+
+  if (isIdCard) {
+    if (/\bfront\b|_front|front_/.test(hint)) return "AADHAAR_FRONT";
+    if (/\bback\b|_back|back_/.test(hint)) return "AADHAAR_BACK";
+    return "AADHAAR";
+  }
+
+  if (/\bdl\b|dl_|_dl|licen|driving/.test(hint)) return "DL";
+
+  // Bare front/back (no other hint) → ID card sides, not DL
+  if (/\bfront\b|_front|front_/.test(hint)) return "AADHAAR_FRONT";
+  if (/\bback\b|_back|back_/.test(hint)) return "AADHAAR_BACK";
+
+  return "AADHAAR";
 }
 
 export function assertKycMime(mimetype: string | undefined, filename?: string) {

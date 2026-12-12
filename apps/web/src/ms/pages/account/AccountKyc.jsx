@@ -70,8 +70,10 @@ const KINDS = [
 ];
 
 function kindLabel(kind) {
-  const key = String(kind || "");
+  const key = String(kind || "").trim().toUpperCase();
   if (key === "AADHAAR") return "ID card";
+  if (key === "AADHAAR_FRONT" || key === "AADHAR_FRONT") return "ID card front";
+  if (key === "AADHAAR_BACK" || key === "AADHAR_BACK") return "ID card back";
   return KINDS.find((item) => item.kind === key)?.label || key.replace(/_/g, " ") || "Document";
 }
 

@@ -1,6 +1,6 @@
 import { createHmac } from "crypto";
 import { UnauthorizedException } from "@nestjs/common";
-import { pickZohoString, timingSafeMatch } from "./kyc";
+import { classifyZohoKycKind, pickZohoString, timingSafeMatch } from "./kyc";
 import { uploadToCloudinary } from "./cloudinary";
 
 const FORM = () => process.env.ZOHO_FORM_LINK_NAME || "CONSENTFORMFORCARHIRE";
@@ -74,16 +74,8 @@ export async function fetchZohoAttachments(payload: Record<string, unknown>) {
     const fileRes = await fetch(download, { headers: { Authorization: `Zoho-oauthtoken ${token}` } });
     if (!fileRes.ok) continue;
     const buffer = Buffer.from(await fileRes.arrayBuffer());
-    const kindHint = String(file.field_label ?? name).toLowerCase();
-    const kind = kindHint.includes("pan")
-      ? "PAN"
-      : kindHint.includes("self")
-        ? "SELFIE"
-        : kindHint.includes("dl") || kindHint.includes("licen")
-          ? "DL"
-          : kindHint.includes("address")
-            ? "ADDRESS"
-            : "AADHAAR";
+    // Prefer field_label; fall back to filename (Zoho often uses aadhar_front_image / dl_image).
+    const kind = classifyZohoKycKind(`${file.field_label || ""} ${name}`);
     const stored = await uploadToCloudinary({
       folder: "dreamdrive/kyc",
       buffer,

@@ -33,6 +33,13 @@ describe('NOTIFICATION_TEMPLATES', () => {
     expect(tpl).toBeDefined();
   });
 
+  it('contains an ops_booking_task template with panel CTA', () => {
+    const tpl = NOTIFICATION_TEMPLATES.find((t) => t.key === 'ops_booking_task');
+    expect(tpl).toBeDefined();
+    expect(tpl?.body).toContain('{{panelUrl}}');
+    expect(tpl?.body).toContain('See booking on panel');
+  });
+
   it('every template has key, channel, subject, and body', () => {
     for (const tpl of NOTIFICATION_TEMPLATES) {
       expect(typeof tpl.key).toBe('string');

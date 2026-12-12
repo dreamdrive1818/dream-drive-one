@@ -302,7 +302,9 @@ export class BookingEngine {
           },
         });
         await invalidateUserBookings(userId);
-        return this.get(booking.id);
+        const mockBooking = await this.get(booking.id);
+        void this.notifyOpsBookingTask(booking.id);
+        return mockBooking;
       }
       await prisma.booking.update({
         where: { id: booking.id },
@@ -331,7 +333,9 @@ export class BookingEngine {
     }
 
     await invalidateUserBookings(userId);
-    return this.get(booking.id);
+    const created = await this.get(booking.id);
+    void this.notifyOpsBookingTask(booking.id);
+    return created;
   }
 
   async get(id: string) {
@@ -1866,6 +1870,70 @@ export class BookingEngine {
     }).catch(() => undefined);
   }
 
+  /** Internal ops alert — checklist + deep link into admin booking task. */
+  private async notifyOpsBookingTask(bookingId: string) {
+    const booking = await this.get(bookingId);
+    if (!booking) return;
+    const opsTo = (process.env.OPS_EMAIL || "dreamdrive1818@gmail.com").trim();
+    if (!opsTo) return;
+    const paid = (booking.payments || []).some((p: { status: string }) => p.status === "SUCCESS");
+    const kycStatus = booking.kycCase?.status || "NOT_STARTED";
+    const signed = (booking.agreements || []).some(
+      (a: { status: string }) => a.status === "SIGNED" || a.status === "WAIVED"
+    );
+    const needsDriver = booking.rentalType !== "SELF_DRIVE";
+    const vehicleOk = Boolean(booking.vehicleId || booking.vehicle?.id);
+    const driverOk = Boolean(booking.driverAssignment?.driver?.id);
+    const mark = (ok: boolean, label: string) => `${ok ? "✅" : "⬜"} ${label}`;
+    const checklist = [
+      mark(paid, `Token / payment${paid ? "" : " (pending)"}`),
+      mark(
+        booking.rentalType !== "SELF_DRIVE" || kycStatus === "APPROVED",
+        `KYC (${booking.rentalType === "SELF_DRIVE" ? kycStatus : "N/A"})`
+      ),
+      mark(
+        booking.rentalType !== "SELF_DRIVE" || signed,
+        `Agreement (${signed ? "signed/waived" : "pending"})`
+      ),
+      mark(vehicleOk, `Vehicle (${booking.vehicle?.registration || "unassigned"})`),
+      mark(
+        !needsDriver || driverOk,
+        needsDriver
+          ? `Driver (${booking.driverAssignment?.driver?.fullName || "unassigned"})`
+          : "Driver (self-drive)"
+      ),
+    ].join("<br/>");
+    const car =
+      booking.vehicle?.carModel?.name ||
+      booking.carModel?.name ||
+      "";
+    const panel = adminPanelUrl();
+    await internalFetch(serviceUrls().notification, "/internal/notify", {
+      method: "POST",
+      body: JSON.stringify({
+        template: "ops_booking_task",
+        to: opsTo,
+        ref: booking.publicId,
+        data: {
+          publicId: booking.publicId,
+          status: String(booking.status || "").replaceAll("_", " "),
+          customerName: booking.user?.profile?.fullName || "",
+          customerEmail: booking.user?.email || "",
+          customerPhone: booking.user?.phone || "—",
+          carName: car,
+          rentalType: String(booking.rentalType || "").replaceAll("_", " "),
+          startsAt: formatIst(new Date(booking.startsAt)),
+          endsAt: formatIst(new Date(booking.endsAt)),
+          city: booking.pickupBranch?.city?.name || "",
+          branch: booking.pickupBranch?.name || "",
+          amount: formatInr(booking.amountPaise ?? 0),
+          checklist,
+          panelUrl: `${panel}/bookings/${booking.id}`,
+        },
+      }),
+    }).catch(() => undefined);
+  }
+
   private async notifyCancelled(
     userId: string,
     publicId: string,
@@ -2045,7 +2113,7 @@ export class BookingEngine {
       history: { orderBy: { createdAt: "asc" as const } },
       extras: true,
       payments: { include: { refunds: true }, orderBy: { createdAt: "asc" as const } },
-      kycCase: true,
+      kycCase: { include: { documents: true } },
       agreements: { include: { envelope: true } },
       driverAssignment: { include: { driver: { select: { id: true, fullName: true, phone: true } } } },
       inspections: { include: { photos: true, items: true, damages: true }, orderBy: { createdAt: "asc" as const } },
@@ -2112,6 +2180,13 @@ export class BookingEngine {
 
 function siteUrl() {
   return (process.env.WEB_ORIGIN || process.env.WEB_URL || "http://localhost:3000").replace(/\/$/, "");
+}
+
+function adminPanelUrl() {
+  return (process.env.ADMIN_ORIGIN || process.env.ADMIN_URL || "http://localhost:3001").replace(
+    /\/$/,
+    ""
+  );
 }
 
 function formatIst(date: Date) {

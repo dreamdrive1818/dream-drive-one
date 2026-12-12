@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api, peekApi } from "../../lib/api";
+import CustomerDetailsModal from "../../components/CustomerDetailsModal";
 
 function currentMonth() {
   const d = new Date();
@@ -94,6 +95,7 @@ export default function BookingsPage() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
+  const [customerId, setCustomerId] = useState("");
   const [view, setView] = useState(() => {
     if (typeof window === "undefined") return "grid";
     if (window.matchMedia("(max-width: 960px)").matches) return "grid";
@@ -408,20 +410,35 @@ export default function BookingsPage() {
                 ))
               ) : rows.length ? (
                 rows.map((b) => (
-                  <Link key={b.id} href={`/bookings/${b.id}`} className="card booking-card">
-                    <div className="row" style={{ justifyContent: "space-between", margin: 0 }}>
-                      <strong className="booking-card-id">{b.publicId}</strong>
-                      <StatusPill status={b.status} />
-                    </div>
-                    <p className="booking-card-name">{customerName(b.user) || "—"}</p>
-                    <p className="muted">{b.user?.email || ""}</p>
-                    <p>{b.carModel?.name || "—"}</p>
-                    <p className="muted">{b.rentalType.replace(/_/g, " ")}</p>
-                    <div className="row" style={{ justifyContent: "space-between", margin: "8px 0 0" }}>
-                      <span className="muted">{new Date(b.startsAt).toLocaleString("en-IN")}</span>
-                      <span>{rupees(b.amountPaise)}</span>
-                    </div>
-                  </Link>
+                  <div key={b.id} className="card booking-card">
+                    <Link href={`/bookings/${b.id}`} style={{ display: "block", color: "inherit" }}>
+                      <div className="row" style={{ justifyContent: "space-between", margin: 0 }}>
+                        <strong className="booking-card-id">{b.publicId}</strong>
+                        <StatusPill status={b.status} />
+                      </div>
+                      <p className="booking-card-name">{customerName(b.user) || "—"}</p>
+                      <p className="muted">{b.user?.email || ""}</p>
+                      <p>{b.carModel?.name || "—"}</p>
+                      <p className="muted">{b.rentalType.replace(/_/g, " ")}</p>
+                      <div className="row" style={{ justifyContent: "space-between", margin: "8px 0 0" }}>
+                        <span className="muted">{new Date(b.startsAt).toLocaleString("en-IN")}</span>
+                        <span>{rupees(b.amountPaise)}</span>
+                      </div>
+                    </Link>
+                    {b.user?.id ? (
+                      <button
+                        type="button"
+                        className="ghost"
+                        style={{ marginTop: 10 }}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setCustomerId(b.user.id);
+                        }}
+                      >
+                        Customer details
+                      </button>
+                    ) : null}
+                  </div>
                 ))
               ) : (
                 <p className="muted">No bookings</p>
@@ -439,13 +456,14 @@ export default function BookingsPage() {
                     <th>When</th>
                     <th>Amount</th>
                     <th>Status</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading ? (
                     Array.from({ length: 8 }).map((_, i) => (
                       <tr key={`skel-${i}`}>
-                        {Array.from({ length: 7 }).map((__, j) => (
+                        {Array.from({ length: 8 }).map((__, j) => (
                           <td key={j}><span className="skel" /></td>
                         ))}
                       </tr>
@@ -463,11 +481,18 @@ export default function BookingsPage() {
                         <td>{new Date(b.startsAt).toLocaleString("en-IN")}</td>
                         <td>{rupees(b.amountPaise)}</td>
                         <td><StatusPill status={b.status} /></td>
+                        <td>
+                          {b.user?.id ? (
+                            <button type="button" className="ghost" onClick={() => setCustomerId(b.user.id)}>
+                              Customer
+                            </button>
+                          ) : null}
+                        </td>
                       </tr>
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={7} className="muted">No bookings</td>
+                      <td colSpan={8} className="muted">No bookings</td>
                     </tr>
                   )}
                 </tbody>
@@ -560,6 +585,12 @@ export default function BookingsPage() {
           </div>
         </div>
       </div>
+
+      <CustomerDetailsModal
+        open={Boolean(customerId)}
+        userId={customerId}
+        onClose={() => setCustomerId("")}
+      />
     </div>
   );
 }

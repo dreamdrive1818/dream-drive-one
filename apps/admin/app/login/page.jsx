@@ -1,12 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { api, getToken, prefetch, seedApi, setToken } from "../../lib/api";
 import { isStaff } from "../../lib/rbac";
 
-export default function LoginPage() {
+function safeNext(raw) {
+  const value = String(raw || "").trim();
+  if (!value.startsWith("/") || value.startsWith("//")) return "/";
+  return value;
+}
+
+function LoginForm() {
   const router = useRouter();
+  const search = useSearchParams();
+  const nextPath = safeNext(search.get("next"));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -17,10 +25,10 @@ export default function LoginPage() {
     if (!getToken()) return;
     api("/v1/me")
       .then((me) => {
-        if (isStaff(me.roles)) router.replace("/");
+        if (isStaff(me.roles)) router.replace(nextPath);
       })
       .catch(() => undefined);
-  }, [router]);
+  }, [router, nextPath]);
 
   async function submit(e) {
     e.preventDefault();
@@ -49,7 +57,8 @@ export default function LoginPage() {
         "/v1/admin/vehicles",
         "/v1/admin/branches",
       ]);
-      router.replace("/");
+      window.dispatchEvent(new CustomEvent("dd-auth", { detail: { user: me } }));
+      router.replace(nextPath);
     } catch (err) {
       localStorage.removeItem("dd_token");
       setError(err.message || "Could not sign in");
@@ -110,5 +119,13 @@ export default function LoginPage() {
         </form>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="login-screen"><p className="muted">Loading…</p></div>}>
+      <LoginForm />
+    </Suspense>
   );
 }

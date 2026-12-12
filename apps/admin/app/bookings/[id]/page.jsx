@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api } from "../../../lib/api";
 import { subscribeBookingStatus } from "../../../lib/socket";
+import BookingTaskPanel from "../../../components/BookingTaskPanel";
+import ImageLightbox from "../../../components/ImageLightbox";
 
 const STATUSES = [
   "AWAITING_PAYMENT",
@@ -76,6 +78,8 @@ export default function BookingDetailPage() {
     damages: [{ description: "", amountRupees: "" }],
   });
   const [newDamage, setNewDamage] = useState({ description: "", amountRupees: "" });
+  const [preview, setPreview] = useState(null);
+  const [tab, setTab] = useState("overview");
 
   async function load() {
     const row = await api(`/v1/bookings/${id}`);
@@ -154,45 +158,115 @@ export default function BookingDetailPage() {
     return unit === "PERCENT" ? "0–100" : "0–8 or FULL";
   }
 
-  if (!booking && !error) return <p className="muted">Loading booking…</p>;
+  if (!booking && !error) {
+    return (
+      <div className="bd-page">
+        <div className="bd-loading card">
+          <i className="dd-spinner" />
+          <p className="muted">Loading booking task…</p>
+        </div>
+      </div>
+    );
+  }
   if (!booking) return <p className="err">{error}</p>;
 
   const modelVehicles = vehicles.filter((v) => v.carModelId === booking.carModelId);
+  const customer = booking.user?.profile?.fullName || booking.user?.email || "Customer";
+  const carName = booking.vehicle?.carModel?.name || booking.carModel?.name || "Car";
+  const whenStart = booking.startsAt
+    ? new Date(booking.startsAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+    : "—";
+  const whenEnd = booking.endsAt
+    ? new Date(booking.endsAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+    : "—";
+  const TABS = [
+    { id: "overview", label: "Overview" },
+    { id: "trip", label: "Trip" },
+    { id: "assign", label: "Assign" },
+    { id: "status", label: "Status" },
+    { id: "handover", label: "Handover" },
+    { id: "timeline", label: "Timeline" },
+  ];
 
   return (
-    <div>
-      <p className="muted">
-        <Link href="/bookings">← Bookings</Link>
-      </p>
-      <h2>{booking.publicId}</h2>
-      <p className="muted" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <span>{[booking.user?.profile?.fullName, booking.user?.email, booking.rentalType].filter(Boolean).join(" · ")}</span>
-        {booking.status ? <span className={`status-pill status-${booking.status}`}>{String(booking.status).replace(/_/g, " ")}</span> : null}
-      </p>
-      {error && <p className="err">{error}</p>}
+    <div className="bd-page">
+      <header className="bd-hero">
+        <div className="bd-hero-top">
+          <Link href="/bookings" className="bd-back">
+            ← All bookings
+          </Link>
+          {busy ? <span className="bd-busy muted">Working… {busy}</span> : null}
+        </div>
+        <div className="bd-hero-main">
+          <div className="bd-hero-copy">
+            <p className="bd-kicker">Booking task</p>
+            <h1 className="bd-title">{booking.publicId}</h1>
+            <p className="bd-lead">
+              <strong>{customer}</strong>
+              <span className="muted"> · {String(booking.rentalType || "").replace(/_/g, " ")}</span>
+            </p>
+            <p className="bd-when muted">
+              {whenStart} → {whenEnd}
+              {booking.pickupBranch?.name ? ` · ${booking.pickupBranch.name}` : ""}
+              {booking.pickupBranch?.city?.name ? `, ${booking.pickupBranch.city.name}` : ""}
+            </p>
+          </div>
+          <div className="bd-hero-status">
+            {booking.status ? (
+              <span className={`status-pill status-${booking.status}`}>
+                {String(booking.status).replace(/_/g, " ")}
+              </span>
+            ) : null}
+            <p className="bd-car-name">{carName}</p>
+            <p className="muted">{booking.user?.email}</p>
+            {booking.user?.phone ? <p className="muted">{booking.user.phone}</p> : null}
+          </div>
+        </div>
+        <div className="bd-stat-row">
+          <div className="bd-stat">
+            <span className="bd-stat-label">Hire</span>
+            <strong>{rupees(booking.amountPaise)}</strong>
+            <span className="muted">Token {rupees(booking.tokenPaise || 50000)}</span>
+          </div>
+          <div className="bd-stat">
+            <span className="bd-stat-label">Deposit</span>
+            <strong>{rupees(booking.depositPaise)}</strong>
+          </div>
+          <div className="bd-stat">
+            <span className="bd-stat-label">Vehicle</span>
+            <strong className="bd-stat-text">{booking.vehicle?.registration || "Unassigned"}</strong>
+          </div>
+          <div className="bd-stat">
+            <span className="bd-stat-label">Driver</span>
+            <strong className="bd-stat-text">{booking.driverAssignment?.driver?.fullName || "—"}</strong>
+            {booking.driverAssignment?.driver?.phone ? (
+              <span className="muted">{booking.driverAssignment.driver.phone}</span>
+            ) : null}
+          </div>
+        </div>
+      </header>
 
-      <div className="grid">
-        <div className="card">
-          <h3>Amount</h3>
-          <strong>{rupees(booking.amountPaise)}</strong>
-          <p className="muted">Token {rupees(booking.tokenPaise || 50000)}</p>
-          <p className="muted">Deposit {rupees(booking.depositPaise)}</p>
-        </div>
-        <div className="card">
-          <h3>Vehicle</h3>
-          <strong>{booking.vehicle?.registration || "Unassigned"}</strong>
-        </div>
-        <div className="card">
-          <h3>Driver</h3>
-          <strong>{booking.driverAssignment?.driver?.fullName || "—"}</strong>
-          {booking.driverAssignment?.driver?.phone && (
-            <p className="muted">{booking.driverAssignment.driver.phone}</p>
-          )}
-        </div>
-      </div>
+      {error && <p className="err bd-error">{error}</p>}
 
-      <div className="card" style={{ marginTop: 16 }}>
-        <h3>Change dates / notes (re-quotes)</h3>
+      <BookingTaskPanel booking={booking} />
+
+      <nav className="bd-tabs" aria-label="Booking sections">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={`bd-tab${tab === t.id ? " is-active" : ""}`}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "trip" && (
+      <div className="card bd-section">
+        <h3>Trip details</h3>
+        <p className="muted bd-section-lead">Update dates, flight, or notes — availability is re-checked on save.</p>
         <div className="row">
           <label>
             Starts
@@ -230,10 +304,80 @@ export default function BookingDetailPage() {
         >
           Save & re-check availability
         </button>
-      </div>
 
-      <div className="card" style={{ marginTop: 16 }}>
-        <h3>Assign</h3>
+        <div className="bd-divider" />
+        <h3>Trip extras</h3>
+        <p className="muted bd-section-lead">Extra km / hours on return.</p>
+        {(booking.extras || []).map((ex) => (
+          <p key={ex.id} className="muted">
+            {ex.label}: {rupees(ex.amountPaise)}
+          </p>
+        ))}
+        <div className="row">
+          <label>
+            Label
+            <input
+              value={extraLabel}
+              onChange={(e) => setExtraLabel(e.target.value)}
+              placeholder="Extra km"
+            />
+          </label>
+          <label>
+            Amount (paise)
+            <input type="number" value={extraPaise} onChange={(e) => setExtraPaise(e.target.value)} />
+          </label>
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy || !extraLabel || !Number(extraPaise)}
+            onClick={() =>
+              act("extras", () =>
+                api(`/v1/admin/bookings/${booking.id}/extras`, {
+                  method: "POST",
+                  body: { extras: [{ label: extraLabel, amountPaise: Number(extraPaise) }] },
+                }).then(() => {
+                  setExtraLabel("");
+                  setExtraPaise("");
+                })
+              )
+            }
+          >
+            Add extra
+          </button>
+        </div>
+
+        <div className="bd-divider" />
+        <h3>Agreement</h3>
+        {(booking.agreements || []).length === 0 && <p className="muted">No agreement generated yet.</p>}
+        {(booking.agreements || []).map((a) => (
+          <p key={a.id} className="muted">
+            {a.status} {a.pdfUrl ? "· PDF ready" : ""}
+          </p>
+        ))}
+        <div className="row">
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            onClick={() =>
+              act("agreement", () =>
+                api("/v1/agreements/generate", { method: "POST", body: { bookingId: booking.id } })
+              )
+            }
+          >
+            Generate agreement
+          </button>
+          <Link className="btn ghost" href="/agreements">
+            Open agreements
+          </Link>
+        </div>
+      </div>
+      )}
+
+      {tab === "assign" && (
+      <div className="card bd-section">
+        <h3>Assign vehicle & driver</h3>
+        <p className="muted bd-section-lead">Pick a free car for this model, then a driver if the trip needs one.</p>
         <div className="row">
           <label>
             Vehicle
@@ -314,9 +458,12 @@ export default function BookingDetailPage() {
           </div>
         )}
       </div>
+      )}
 
-      <div className="card" style={{ marginTop: 16 }}>
-        <h3>Status</h3>
+      {tab === "status" && (
+      <div className="card bd-section">
+        <h3>Update status</h3>
+        <p className="muted bd-section-lead">Move the booking along the ops flow, or cancel with policy refund.</p>
         <div className="row">
           <select value={nextStatus} onChange={(e) => setNextStatus(e.target.value)}>
             {STATUSES.map((s) => (
@@ -364,77 +511,12 @@ export default function BookingDetailPage() {
           </button>
         </div>
       </div>
+      )}
 
-      <div className="card" style={{ marginTop: 16 }}>
-        <h3>Trip extras (extra km / hours on return)</h3>
-        {(booking.extras || []).map((ex) => (
-          <p key={ex.id} className="muted">
-            {ex.label}: {rupees(ex.amountPaise)}
-          </p>
-        ))}
-        <div className="row">
-          <label>
-            Label
-            <input
-              value={extraLabel}
-              onChange={(e) => setExtraLabel(e.target.value)}
-              placeholder="Extra km"
-            />
-          </label>
-          <label>
-            Amount (paise)
-            <input type="number" value={extraPaise} onChange={(e) => setExtraPaise(e.target.value)} />
-          </label>
-          <button
-            type="button"
-            className="ghost"
-            disabled={busy || !extraLabel || !Number(extraPaise)}
-            onClick={() =>
-              act("extras", () =>
-                api(`/v1/admin/bookings/${booking.id}/extras`, {
-                  method: "POST",
-                  body: { extras: [{ label: extraLabel, amountPaise: Number(extraPaise) }] },
-                }).then(() => {
-                  setExtraLabel("");
-                  setExtraPaise("");
-                })
-              )
-            }
-          >
-            Add extra
-          </button>
-        </div>
-      </div>
-
-      <div className="card" style={{ marginTop: 16 }}>
-        <h3>Agreement</h3>
-        {(booking.agreements || []).length === 0 && <p className="muted">No agreement generated yet.</p>}
-        {(booking.agreements || []).map((a) => (
-          <p key={a.id} className="muted">
-            {a.status} {a.pdfUrl ? "· PDF ready" : ""}
-          </p>
-        ))}
-        <div className="row">
-          <button
-            type="button"
-            className="ghost"
-            disabled={busy}
-            onClick={() =>
-              act("agreement", () =>
-                api("/v1/agreements/generate", { method: "POST", body: { bookingId: booking.id } })
-              )
-            }
-          >
-            Generate agreement
-          </button>
-          <Link className="btn ghost" href="/agreements">
-            Open agreements
-          </Link>
-        </div>
-      </div>
-
-      <div className="card" style={{ marginTop: 16 }}>
-        <h3>Handover / return</h3>
+      {tab === "handover" && (
+      <div className="card bd-section">
+        <h3>Handover & return</h3>
+        <p className="muted bd-section-lead">Record inspections, photos, and damages without leaving this booking.</p>
         {(booking.inspections || []).length === 0 && (
           <p className="muted">No inspections yet. Self-drive needs CONFIRMED + signed agreement.</p>
         )}
@@ -475,14 +557,25 @@ export default function BookingDetailPage() {
             ))}
             <div className="row" style={{ marginTop: 8 }}>
               {(ins.photos || []).map((p) => (
-                <a key={p.id} href={p.url} target="_blank" rel="noreferrer">
+                <button
+                  key={p.id}
+                  type="button"
+                  className="ghost"
+                  style={{ padding: 0 }}
+                  onClick={() => setPreview({ src: p.url, alt: `${ins.type} photo` })}
+                >
                   <img src={p.url} alt="" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8 }} />
-                </a>
+                </button>
               ))}
               {ins.signatureUrl ? (
-                <a href={ins.signatureUrl} target="_blank" rel="noreferrer">
+                <button
+                  type="button"
+                  className="ghost"
+                  style={{ padding: 0 }}
+                  onClick={() => setPreview({ src: ins.signatureUrl, alt: "signature" })}
+                >
                   <img src={ins.signatureUrl} alt="signature" style={{ width: 72, height: 72, objectFit: "contain", borderRadius: 8 }} />
-                </a>
+                </button>
               ) : null}
             </div>
             {ins.type === "RETURN" && ins.status === "OPEN" ? (
@@ -791,20 +884,65 @@ export default function BookingDetailPage() {
           </div>
         ) : null}
       </div>
+      )}
 
-      <div className="card" style={{ marginTop: 16 }}>
+      {tab === "timeline" && (
+      <div className="card bd-section">
         <h3>Timeline</h3>
-        <ol>
+        <p className="muted bd-section-lead">Status history for this booking task.</p>
+        <ol className="bd-timeline">
           {(booking.history || []).map((h) => (
             <li key={h.id}>
-              {h.from ? `${h.from} → ` : ""}
-              {h.to}
-              {h.reason ? ` — ${h.reason}` : ""}
-              <span className="muted"> {new Date(h.createdAt).toLocaleString("en-IN")}</span>
+              <span className="bd-timeline-dot" aria-hidden />
+              <div>
+                <strong>
+                  {h.from ? `${String(h.from).replace(/_/g, " ")} → ` : ""}
+                  {String(h.to).replace(/_/g, " ")}
+                </strong>
+                {h.reason ? <p className="muted" style={{ margin: "2px 0 0" }}>{h.reason}</p> : null}
+                <p className="muted" style={{ margin: "2px 0 0" }}>{new Date(h.createdAt).toLocaleString("en-IN")}</p>
+              </div>
             </li>
           ))}
         </ol>
+        {(booking.history || []).length === 0 && <p className="muted">No history yet.</p>}
       </div>
+      )}
+
+      {tab === "overview" && (
+        <div className="card bd-section bd-overview-hint">
+          <h3>How to work this booking</h3>
+          <p className="muted bd-section-lead">
+            Use the checklist and quick chips above for customer, KYC, payments, and agreement.
+            Switch tabs to assign the car, update status, or record handover — everything stays on this page.
+          </p>
+          <div className="bd-overview-grid">
+            <button type="button" className="bd-jump" onClick={() => setTab("assign")}>
+              <strong>Assign</strong>
+              <span className="muted">Vehicle & driver</span>
+            </button>
+            <button type="button" className="bd-jump" onClick={() => setTab("status")}>
+              <strong>Status</strong>
+              <span className="muted">Confirm or cancel</span>
+            </button>
+            <button type="button" className="bd-jump" onClick={() => setTab("handover")}>
+              <strong>Handover</strong>
+              <span className="muted">Inspect & return</span>
+            </button>
+            <button type="button" className="bd-jump" onClick={() => setTab("trip")}>
+              <strong>Trip</strong>
+              <span className="muted">Dates, extras, agreement</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      <ImageLightbox
+        open={Boolean(preview?.src)}
+        src={preview?.src}
+        alt={preview?.alt}
+        onClose={() => setPreview(null)}
+      />
     </div>
   );
 }

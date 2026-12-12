@@ -339,6 +339,7 @@ const TEMPLATE_MAILBOX: Record<string, Mailbox> = {
   trip_reminder: "support",
   booking_cancelled: "support",
   vehicle_doc_expiry: "support",
+  ops_booking_task: "support",
   lead_reminder: "info",
 };
 

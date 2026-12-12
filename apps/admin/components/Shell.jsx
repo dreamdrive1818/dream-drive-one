@@ -6,6 +6,7 @@ import { api, getOpsBranch, getOpsCity, getToken, peekApi, prefetch, setOpsScope
 import { useEffect, useMemo, useState } from "react";
 import { NAV, canAccessPath, groupedNav, isStaff, roleLabel } from "../lib/rbac";
 import { GROUP_ICONS, Icon, NAV_ICONS } from "./icons";
+import StaffLoginModal from "./StaffLoginModal";
 
 export default function Shell({ children }) {
   const path = usePathname();
@@ -16,19 +17,37 @@ export default function Shell({ children }) {
   const [branchId, setBranchId] = useState("");
   const [navOpen, setNavOpen] = useState(false);
   const [collapsed, setCollapsed] = useState({});
+  const [loginGate, setLoginGate] = useState(false);
 
   const roles = me?.roles || [];
   const isSuper = roles.includes("SUPER_ADMIN");
   const isCityManager = Boolean(me?.canSwitchBranch && !me?.canSwitchCity);
   const isBranchLocked = !isSuper && !isCityManager;
   const canSwitch = isSuper || isCityManager;
+  const isBookingDeepLink = Boolean(path?.startsWith("/bookings/") && path !== "/bookings");
 
   useEffect(() => {
     if (path === "/login") return;
-    if (!getToken()) {
-      router.replace("/login");
+    if (getToken()) {
+      setLoginGate(false);
+      return;
     }
-  }, [path, router]);
+    if (isBookingDeepLink) {
+      setLoginGate(true);
+      return;
+    }
+    const next = path && path !== "/" ? `?next=${encodeURIComponent(path)}` : "";
+    router.replace(`/login${next}`);
+  }, [path, router, isBookingDeepLink]);
+
+  useEffect(() => {
+    function onAuth(event) {
+      if (event.detail?.user) setMe(event.detail.user);
+      setLoginGate(false);
+    }
+    window.addEventListener("dd-auth", onAuth);
+    return () => window.removeEventListener("dd-auth", onAuth);
+  }, []);
 
   useEffect(() => {
     if (path === "/login") return;
@@ -39,10 +58,12 @@ export default function Shell({ children }) {
         if (cancelled) return;
         if (!isStaff(user.roles || [])) {
           localStorage.removeItem("dd_token");
-          router.replace("/login");
+          if (isBookingDeepLink) setLoginGate(true);
+          else router.replace("/login");
           return;
         }
         setMe(user);
+        setLoginGate(false);
         const savedCity = getOpsCity();
         const savedBranch = getOpsBranch();
         if ((user.roles || []).includes("SUPER_ADMIN")) {
@@ -65,20 +86,21 @@ export default function Shell({ children }) {
       .catch(() => {
         if (cancelled) return;
         localStorage.removeItem("dd_token");
-        router.replace("/login");
+        if (isBookingDeepLink) setLoginGate(true);
+        else router.replace("/login");
       });
     return () => {
       cancelled = true;
     };
-  }, [router, path === "/login"]);
+  }, [router, path, isBookingDeepLink]);
 
   useEffect(() => {
-    if (path === "/login" || !me) return;
+    if (path === "/login" || !me || loginGate) return;
     const ownProfile = me.id && (path === `/staff/${me.id}` || path.startsWith(`/staff/${me.id}/`));
     if (!canAccessPath(path, me.roles || []) && !ownProfile) {
       router.replace("/");
     }
-  }, [me, path, router]);
+  }, [me, path, router, loginGate]);
 
   useEffect(() => {
     if (!me?.id) return;
@@ -156,6 +178,17 @@ export default function Shell({ children }) {
 
   if (path === "/login" || path === "/500" || path === "/404" || path === "/_error") {
     return children;
+  }
+
+  if (loginGate) {
+    return (
+      <>
+        <div className="login-screen">
+          <p className="muted">Booking task — sign in to continue</p>
+        </div>
+        <StaffLoginModal open title="Sign in to open this booking" onSuccess={() => setLoginGate(false)} />
+      </>
+    );
   }
 
   return (

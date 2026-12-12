@@ -213,4 +213,29 @@ export const NOTIFICATION_TEMPLATES: {
       )}`
     ),
   },
+  {
+    key: "ops_booking_task",
+    channel: "email",
+    subject: "New booking task {{publicId}} — {{customerName}}",
+    body: shell(
+      "Ops · Internal",
+      "Booking task for the panel",
+      `${note("A new booking needs monitoring. Summary below — open the panel to fulfill the trip.")}
+      ${facts(
+        fact("Booking", "{{publicId}}") +
+          fact("Status", "{{status}}", true) +
+          fact("Customer", "{{customerName}}") +
+          fact("Email", "{{customerEmail}}", true) +
+          fact("Phone", "{{customerPhone}}") +
+          fact("Car", "{{carName}}", true) +
+          fact("Rental", "{{rentalType}}") +
+          fact("From", "{{startsAt}}", true) +
+          fact("To", "{{endsAt}}") +
+          fact("Pickup", "{{branch}}, {{city}}", true) +
+          fact("Hire", "{{amount}}")
+      )}
+      ${note("<strong>Checklist</strong><br/>{{checklist}}")}
+      ${button("{{panelUrl}}", "See booking on panel")}`
+    ),
+  },
 ];

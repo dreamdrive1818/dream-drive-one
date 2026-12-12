@@ -1,8 +1,63 @@
 "use client";
 import { Fragment, useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import ImageLightbox from "../../components/ImageLightbox";
 
 const FILTERS = ["ALL", "SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "NOT_STARTED"];
+
+const DOC_ORDER = [
+  "DL",
+  "AADHAAR_FRONT",
+  "AADHAAR_BACK",
+  "AADHAAR",
+  "PAN",
+  "SELFIE",
+  "ADDRESS",
+];
+
+/** Display labels — never show Aadhaar / Adhar / Adhaar in the admin UI. */
+function kindLabel(kind) {
+  const key = String(kind || "").trim().toUpperCase();
+  switch (key) {
+    case "AADHAAR":
+      return "ID card";
+    case "AADHAAR_FRONT":
+    case "AADHAR_FRONT":
+      return "ID card front";
+    case "AADHAAR_BACK":
+    case "AADHAR_BACK":
+      return "ID card back";
+    case "DL":
+      return "Driving licence";
+    case "PAN":
+      return "PAN";
+    case "SELFIE":
+      return "Selfie with ID";
+    case "ADDRESS":
+      return "Address proof";
+    default:
+      return key.replace(/_/g, " ") || "Document";
+  }
+}
+
+function sortDocs(docs) {
+  return [...(docs || [])].sort((a, b) => {
+    const ai = DOC_ORDER.indexOf(String(a.kind || "").toUpperCase());
+    const bi = DOC_ORDER.indexOf(String(b.kind || "").toUpperCase());
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+  });
+}
+
+function duplicateKinds(docs) {
+  const byUrl = new Map();
+  for (const doc of docs || []) {
+    const url = String(doc.url || "").split("?")[0];
+    if (!url) continue;
+    if (!byUrl.has(url)) byUrl.set(url, []);
+    byUrl.get(url).push(doc.kind);
+  }
+  return [...byUrl.values()].filter((kinds) => kinds.length > 1);
+}
 
 export default function KycPage() {
   const [rows, setRows] = useState([]);
@@ -12,6 +67,7 @@ export default function KycPage() {
   const [rejectFor, setRejectFor] = useState(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(null);
 
   function load() {
     const q = status === "ALL" ? "" : `?status=${status}`;
@@ -53,7 +109,8 @@ export default function KycPage() {
   }
 
   async function reupload(id, documentId, kind) {
-    const notes = window.prompt(`Ask customer to re-upload ${kind}?`, `Please re-upload ${kind}`) || "";
+    const label = kindLabel(kind);
+    const notes = window.prompt(`Ask customer to re-upload ${label}?`, `Please re-upload ${label}`) || "";
     if (!notes.trim()) return;
     try {
       await api(`/v1/admin/kyc/${id}/request-reupload`, {
@@ -90,7 +147,10 @@ export default function KycPage() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((k) => (
+            {rows.map((k) => {
+              const docs = sortDocs(k.documents);
+              const dupes = duplicateKinds(docs);
+              return (
               <Fragment key={k.id}>
                 <tr>
                   <td>
@@ -130,11 +190,18 @@ export default function KycPage() {
                     <td colSpan={5}>
                       <div className="stack">
                         {k.notes && <p className="muted">{k.notes}</p>}
-                        {(k.documents || []).length === 0 && <p className="muted">No files attached.</p>}
-                        {(k.documents || []).map((doc) => (
+                        {dupes.length > 0 && (
+                          <p className="err">
+                            Same file used for multiple slots:{" "}
+                            {dupes.map((kinds) => kinds.map(kindLabel).join(" + ")).join("; ")}.
+                            Request a re-upload for the ID card sides if a driving licence was attached by mistake.
+                          </p>
+                        )}
+                        {docs.length === 0 && <p className="muted">No files attached.</p>}
+                        {docs.map((doc) => (
                           <div key={doc.id} className="row" style={{ alignItems: "flex-start" }}>
-                            <div style={{ minWidth: 120 }}>
-                              <strong>{doc.kind}</strong>
+                            <div style={{ minWidth: 140 }}>
+                              <strong>{kindLabel(doc.kind)}</strong>
                               <div className="muted">{doc.status}</div>
                             </div>
                             {doc.url && (
@@ -143,7 +210,14 @@ export default function KycPage() {
                               </a>
                             )}
                             {/\.(png|jpe?g|webp)(\?|$)/i.test(doc.url || "") || String(doc.mimeType || "").startsWith("image/") ? (
-                              <img src={doc.url} alt={doc.kind} style={{ maxWidth: 220, borderRadius: 8 }} />
+                              <button
+                                type="button"
+                                className="ghost"
+                                style={{ padding: 0 }}
+                                onClick={() => setPreview({ src: doc.url, alt: kindLabel(doc.kind) })}
+                              >
+                                <img src={doc.url} alt={kindLabel(doc.kind)} className="kyc-thumb" />
+                              </button>
                             ) : null}
                             <button className="ghost" onClick={() => reupload(k.id, doc.id, doc.kind)}>
                               Request re-upload
@@ -155,7 +229,8 @@ export default function KycPage() {
                   </tr>
                 )}
               </Fragment>
-            ))}
+              );
+            })}
           </tbody>
         </table>
         {rows.length === 0 && <p className="muted">No KYC cases.</p>}
@@ -178,6 +253,13 @@ export default function KycPage() {
           </div>
         </div>
       )}
+
+      <ImageLightbox
+        open={Boolean(preview?.src)}
+        src={preview?.src}
+        alt={preview?.alt}
+        onClose={() => setPreview(null)}
+      />
     </div>
   );
 }
