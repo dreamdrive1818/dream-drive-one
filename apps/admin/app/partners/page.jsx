@@ -40,7 +40,7 @@ export default function PartnersPage() {
 
   return (
     <div>
-      <h2>Partners</h2>
+      <h2 data-guide="partners-list">Partners</h2>
       <p className="muted">
         Car owners managed by staff. No partner login. Commission is frozen on the booking when a partner car is assigned.
       </p>

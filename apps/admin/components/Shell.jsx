@@ -7,6 +7,14 @@ import { useEffect, useMemo, useState } from "react";
 import { NAV, canAccessPath, groupedNav, isStaff, roleLabel } from "../lib/rbac";
 import { GROUP_ICONS, Icon, NAV_ICONS } from "./icons";
 import StaffLoginModal from "./StaffLoginModal";
+import {
+  GuideFab,
+  GuideIntro,
+  GuideLaunchButton,
+  GuideOverlay,
+  GuideProvider,
+  SectionGuideBar,
+} from "./GuideTour";
 
 export default function Shell({ children }) {
   const path = usePathname();
@@ -192,6 +200,7 @@ export default function Shell({ children }) {
   }
 
   return (
+    <GuideProvider path={path}>
     <div className={`shell${navOpen ? " is-nav-open" : ""}`}>
       <header className="topbar">
         <button
@@ -208,6 +217,7 @@ export default function Shell({ children }) {
           <Icon name={pageIcon} size={16} />
           <span>{pageTitle}</span>
         </strong>
+        <GuideLaunchButton compact />
         <span className="muted topbar-email">{me?.email || ""}</span>
       </header>
       <button
@@ -226,7 +236,7 @@ export default function Shell({ children }) {
         </div>
         <p className="muted">{me?.email || "Operations"}</p>
         {roleNames ? <p className="aside-role">{roleNames}</p> : null}
-        <div className="scope-switch">
+        <div className="scope-switch" data-guide="location">
           <span className="muted">Location</span>
           {canSwitch ? (
             <>
@@ -259,7 +269,7 @@ export default function Shell({ children }) {
             <p className="scope-lock">{isBranchLocked ? lockedLabel : "All locations"}</p>
           )}
         </div>
-        <nav>
+        <nav data-guide="nav">
           {navGroups.map((group) => {
             const current = group.items.some(([href]) => linkActive(href));
             const open = !group.key || !collapsed[group.key] || current;
@@ -295,6 +305,7 @@ export default function Shell({ children }) {
           })}
         </nav>
         <div className="aside-actions">
+          <GuideLaunchButton />
           {me?.id ? (
             <Link
               href={`/staff/${me.id}`}
@@ -316,7 +327,14 @@ export default function Shell({ children }) {
           </button>
         </div>
       </aside>
-      <main key={`${cityId}-${branchId}`}>{children}</main>
+      <main key={`${cityId}-${branchId}`}>
+        <SectionGuideBar />
+        {children}
+      </main>
+      <GuideFab />
+      <GuideIntro />
+      <GuideOverlay />
     </div>
+    </GuideProvider>
   );
 }

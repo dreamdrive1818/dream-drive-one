@@ -229,7 +229,7 @@ export default function PartnerDetailPage() {
           Settlements
         </Link>
       </div>
-      <h2>{partner.name}</h2>
+      <h2 data-guide="partner-balance">{partner.name}</h2>
       <p className="muted">
         Balance {inr(partner.ledgerBalancePaise)} · {partner.openDamageCount || 0} open damage
         {partner.hasBank ? " · bank on file" : " · bank missing"}
@@ -308,7 +308,7 @@ export default function PartnerDetailPage() {
         </form>
       </div>
 
-      <div className="card">
+      <div className="card" data-guide="partner-contract">
         <h3>Contracts</h3>
         <table>
           <thead>
@@ -364,7 +364,7 @@ export default function PartnerDetailPage() {
         )}
       </div>
 
-      <div className="card">
+      <div className="card" data-guide="partner-rates">
         <h3>Commission (% or flat per product)</h3>
         <p className="muted">New bookings snapshot these rates. Changing a rule does not rewrite past trips.</p>
         <form onSubmit={saveRules}>
@@ -441,7 +441,7 @@ export default function PartnerDetailPage() {
         </form>
       </div>
 
-      <div className="card">
+      <div className="card" data-guide="partner-cars">
         <h3>Vehicles</h3>
         <table>
           <thead>

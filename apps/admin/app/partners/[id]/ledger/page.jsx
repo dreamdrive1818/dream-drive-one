@@ -87,12 +87,12 @@ export default function PartnerLedgerPage() {
           Settlements
         </Link>
       </div>
-      <h2>Ledger</h2>
+      <h2 data-guide="ledger-balance">Ledger</h2>
       <p className="muted">Balance {inr(ledger.balancePaise)}. CITY_MANAGER can propose a settlement; only Finance can mark it paid.</p>
       {error && <p className="err">{error}</p>}
 
       {canGenerate && (
-        <div className="card">
+        <div className="card" data-guide="ledger-generate">
           <h3>Generate settlement</h3>
           <form onSubmit={generate} className="row">
             <label>
@@ -130,7 +130,7 @@ export default function PartnerLedgerPage() {
         </div>
       )}
 
-      <div className="card">
+      <div className="card" data-guide="ledger-entries">
         <table>
           <thead>
             <tr>
