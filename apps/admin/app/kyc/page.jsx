@@ -1,265 +1,133 @@
 "use client";
-import { Fragment, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { api } from "../../lib/api";
-import ImageLightbox from "../../components/ImageLightbox";
+import { dateOnly, dateTime, label } from "../../lib/format";
+import KycReview, { KycPill } from "../../components/KycReview";
+import Modal from "../../components/Modal";
 
-const FILTERS = ["ALL", "SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "NOT_STARTED"];
+const FILTERS = ["PENDING", "ALL", "APPROVED", "REJECTED", "NOT_STARTED"];
 
-const DOC_ORDER = [
-  "DL",
-  "AADHAAR_FRONT",
-  "AADHAAR_BACK",
-  "AADHAAR",
-  "PAN",
-  "SELFIE",
-  "ADDRESS",
-];
-
-/** Display labels — never show Aadhaar / Adhar / Adhaar in the admin UI. */
-function kindLabel(kind) {
-  const key = String(kind || "").trim().toUpperCase();
-  switch (key) {
-    case "AADHAAR":
-      return "ID card";
-    case "AADHAAR_FRONT":
-    case "AADHAR_FRONT":
-      return "ID card front";
-    case "AADHAAR_BACK":
-    case "AADHAR_BACK":
-      return "ID card back";
-    case "DL":
-      return "Driving licence";
-    case "PAN":
-      return "PAN";
-    case "SELFIE":
-      return "Selfie with ID";
-    case "ADDRESS":
-      return "Address proof";
-    default:
-      return key.replace(/_/g, " ") || "Document";
-  }
-}
-
-function sortDocs(docs) {
-  return [...(docs || [])].sort((a, b) => {
-    const ai = DOC_ORDER.indexOf(String(a.kind || "").toUpperCase());
-    const bi = DOC_ORDER.indexOf(String(b.kind || "").toUpperCase());
-    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
-  });
-}
-
-function duplicateKinds(docs) {
-  const byUrl = new Map();
-  for (const doc of docs || []) {
-    const url = String(doc.url || "").split("?")[0];
-    if (!url) continue;
-    if (!byUrl.has(url)) byUrl.set(url, []);
-    byUrl.get(url).push(doc.kind);
-  }
-  return [...byUrl.values()].filter((kinds) => kinds.length > 1);
+function matches(row, filter) {
+  if (filter === "ALL") return true;
+  if (filter === "PENDING") return row.status === "SUBMITTED" || row.status === "UNDER_REVIEW";
+  return row.status === filter;
 }
 
 export default function KycPage() {
   const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [status, setStatus] = useState("ALL");
+  const [filter, setFilter] = useState("PENDING");
+  const [q, setQ] = useState("");
   const [openId, setOpenId] = useState("");
-  const [rejectFor, setRejectFor] = useState(null);
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState(null);
 
-  function load() {
-    const q = status === "ALL" ? "" : `?status=${status}`;
-    api(`/v1/admin/kyc${q}`).then(setRows).catch((e) => setError(e.message));
-  }
-  useEffect(load, [status]);
-
-  async function decide(id, next, notes) {
-    setBusy(true);
-    setError("");
+  async function load() {
     try {
-      await api(`/v1/admin/kyc/${id}/decision`, { method: "POST", body: { status: next, notes } });
-      setRejectFor(null);
-      setReason("");
-      load();
+      setRows(await api("/v1/admin/kyc"));
+      setError("");
     } catch (e) {
       setError(e.message);
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
   }
+  useEffect(() => {
+    load();
+  }, []);
 
-  async function review(id) {
-    try {
-      await api(`/v1/admin/kyc/${id}/review`, { method: "POST", body: {} });
-      load();
-    } catch (e) {
-      setError(e.message);
+  useEffect(() => {
+    let timer;
+    function onMutated(event) {
+      if (event.detail?.failed || /uploads/i.test(event.detail?.path || "")) return;
+      clearTimeout(timer);
+      timer = setTimeout(load, 200);
     }
-  }
+    window.addEventListener("dd-mutated", onMutated);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("dd-mutated", onMutated);
+    };
+  }, []);
 
-  async function reset(id) {
-    try {
-      await api(`/v1/admin/kyc/${id}/reset`, { method: "POST", body: {} });
-      load();
-    } catch (e) {
-      setError(e.message);
-    }
-  }
-
-  async function reupload(id, documentId, kind) {
-    const label = kindLabel(kind);
-    const notes = window.prompt(`Ask customer to re-upload ${label}?`, `Please re-upload ${label}`) || "";
-    if (!notes.trim()) return;
-    try {
-      await api(`/v1/admin/kyc/${id}/request-reupload`, {
-        method: "POST",
-        body: { documentId, kind, notes },
-      });
-      load();
-    } catch (e) {
-      setError(e.message);
-    }
-  }
+  const shown = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    return rows.filter((r) => matches(r, filter) && (!term || [r.user?.email, r.user?.phone, r.user?.profile?.fullName, r.booking?.publicId].some((v) => String(v || "").toLowerCase().includes(term))));
+  }, [rows, filter, q]);
+  const open = rows.find((r) => r.id === openId);
 
   return (
     <div>
-      <h2>KYC</h2>
-      <p className="muted">SUPPORT and SUPER_ADMIN can decide. SALES can view the queue.</p>
-      {error && <p className="err">{error}</p>}
-      <div className="row" style={{ marginBottom: 12 }}>
-        {FILTERS.map((s) => (
-          <button key={s} className={status === s ? "" : "ghost"} onClick={() => setStatus(s)}>
-            {s.replace(/_/g, " ")}
-          </button>
-        ))}
+      <div className="page-head">
+        <div>
+          <h2>KYC</h2>
+          <p className="muted">Review customer identity documents. Support and super admins can approve.</p>
+        </div>
       </div>
-      <div className="card">
+      {error && <p className="err">{error}</p>}
+      <div className="row dd-toolbar">
+        <div className="dd-seg">
+          {FILTERS.map((f) => (
+            <button key={f} type="button" className={filter === f ? "is-active" : ""} onClick={() => setFilter(f)}>
+              {f === "PENDING" ? "To review" : f === "ALL" ? "All" : label(f)} <span className="dd-count">{rows.filter((r) => matches(r, f)).length}</span>
+            </button>
+          ))}
+        </div>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search customer or booking" style={{ maxWidth: 260 }} />
+      </div>
+      <div className="card dd-table-wrap">
         <table>
           <thead>
             <tr>
               <th>Customer</th>
               <th>Status</th>
               <th>Booking</th>
-              <th>DL</th>
+              <th>Licence expiry</th>
+              <th>Reviewer</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((k) => {
-              const docs = sortDocs(k.documents);
-              const dupes = duplicateKinds(docs);
-              return (
-              <Fragment key={k.id}>
-                <tr>
-                  <td>
-                    {k.user?.email}
-                    {k.aadhaarLast4 ? <div className="muted">ID ****{k.aadhaarLast4}</div> : null}
-                  </td>
-                  <td>{k.status}</td>
-                  <td>{k.booking?.publicId || "—"}</td>
-                  <td>
-                    {k.dlExpiresOn ? new Date(k.dlExpiresOn).toLocaleDateString("en-IN") : "—"}
-                    {k.dlExpired ? <div className="err">Expired</div> : null}
-                    {k.dlMissesDropOff ? <div className="err">Before drop-off</div> : null}
-                    {k.dlExpiring && !k.dlExpired ? <div className="muted">Expires in 30 days</div> : null}
-                  </td>
-                  <td className="row">
-                    <button className="ghost" onClick={() => setOpenId(openId === k.id ? "" : k.id)}>
-                      {openId === k.id ? "Hide" : "Docs"}
-                    </button>
-                    {k.status === "SUBMITTED" && (
-                      <button className="ghost" onClick={() => review(k.id)} disabled={busy}>
-                        Review
-                      </button>
-                    )}
-                    <button onClick={() => decide(k.id, "APPROVED")} disabled={busy}>
-                      Approve
-                    </button>
-                    <button className="danger" onClick={() => { setRejectFor(k.id); setReason(k.notes || ""); }} disabled={busy}>
-                      Reject
-                    </button>
-                    <button className="ghost" onClick={() => reset(k.id)} disabled={busy}>
-                      Reset
-                    </button>
-                  </td>
-                </tr>
-                {openId === k.id && (
-                  <tr key={`${k.id}-docs`}>
-                    <td colSpan={5}>
-                      <div className="stack">
-                        {k.notes && <p className="muted">{k.notes}</p>}
-                        {dupes.length > 0 && (
-                          <p className="err">
-                            Same file used for multiple slots:{" "}
-                            {dupes.map((kinds) => kinds.map(kindLabel).join(" + ")).join("; ")}.
-                            Request a re-upload for the ID card sides if a driving licence was attached by mistake.
-                          </p>
-                        )}
-                        {docs.length === 0 && <p className="muted">No files attached.</p>}
-                        {docs.map((doc) => (
-                          <div key={doc.id} className="row" style={{ alignItems: "flex-start" }}>
-                            <div style={{ minWidth: 140 }}>
-                              <strong>{kindLabel(doc.kind)}</strong>
-                              <div className="muted">{doc.status}</div>
-                            </div>
-                            {doc.url && (
-                              <a href={doc.url} target="_blank" rel="noreferrer">
-                                Open
-                              </a>
-                            )}
-                            {/\.(png|jpe?g|webp)(\?|$)/i.test(doc.url || "") || String(doc.mimeType || "").startsWith("image/") ? (
-                              <button
-                                type="button"
-                                className="ghost"
-                                style={{ padding: 0 }}
-                                onClick={() => setPreview({ src: doc.url, alt: kindLabel(doc.kind) })}
-                              >
-                                <img src={doc.url} alt={kindLabel(doc.kind)} className="kyc-thumb" />
-                              </button>
-                            ) : null}
-                            <button className="ghost" onClick={() => reupload(k.id, doc.id, doc.kind)}>
-                              Request re-upload
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-              );
-            })}
+            {loading ? <tr><td colSpan={6} className="muted">Loading KYC cases…</td></tr> : null}
+            {!loading && !shown.length ? <tr><td colSpan={6} className="muted">{filter === "PENDING" ? "Nothing waiting for review." : "No KYC cases."}</td></tr> : null}
+            {shown.map((k) => (
+              <tr key={k.id} className="is-clickable" onClick={() => setOpenId(k.id)}>
+                <td>
+                  <div>{k.user?.profile?.fullName || k.user?.email}</div>
+                  <div className="muted">{k.user?.email}</div>
+                </td>
+                <td><KycPill status={k.status} /></td>
+                <td>
+                  {k.bookingId ? (
+                    <Link className="dd-id" href={`/bookings/${k.bookingId}?tab=kyc`} onClick={(e) => e.stopPropagation()}>{k.booking?.publicId || "Booking"}</Link>
+                  ) : "—"}
+                </td>
+                <td>
+                  {dateOnly(k.dlExpiresOn)}
+                  {k.dlExpired ? <div className="err">Expired</div> : k.dlMissesDropOff ? <div className="err">Before drop-off</div> : k.dlExpiring ? <div className="warn-text">Expires soon</div> : null}
+                </td>
+                <td>
+                  {k.reviewedBy ? <><div>{k.reviewedBy.name}</div><div className="muted">{dateTime(k.reviewedAt)}</div></> : <span className="muted">—</span>}
+                </td>
+                <td><button type="button" className={matches(k, "PENDING") ? "sm" : "ghost sm"}>{matches(k, "PENDING") ? "Review" : "View"}</button></td>
+              </tr>
+            ))}
           </tbody>
         </table>
-        {rows.length === 0 && <p className="muted">No KYC cases.</p>}
       </div>
 
-      {rejectFor && (
-        <div className="card" style={{ marginTop: 16 }}>
-          <h3>Reject KYC</h3>
-          <label>
-            Reason (required)
-            <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
-          </label>
-          <div className="row">
-            <button className="danger" disabled={busy || !reason.trim()} onClick={() => decide(rejectFor, "REJECTED", reason)}>
-              Confirm reject
-            </button>
-            <button className="ghost" onClick={() => setRejectFor(null)}>
-              Cancel
-            </button>
+      <Modal open={Boolean(open)} title={open ? `KYC · ${open.user?.profile?.fullName || open.user?.email}` : ""} onClose={() => setOpenId("")} wide>
+        {open ? (
+          <div className="stack">
+            <div className="row muted">
+              <span>{open.user?.email}</span>
+              {open.user?.phone ? <span>· {open.user.phone}</span> : null}
+              {open.bookingId ? <Link className="dd-id" href={`/bookings/${open.bookingId}?tab=kyc`}>Open booking {open.booking?.publicId}</Link> : null}
+            </div>
+            <KycReview kyc={open} onChanged={load} />
           </div>
-        </div>
-      )}
-
-      <ImageLightbox
-        open={Boolean(preview?.src)}
-        src={preview?.src}
-        alt={preview?.alt}
-        onClose={() => setPreview(null)}
-      />
+        ) : null}
+      </Modal>
     </div>
   );
 }

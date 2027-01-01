@@ -5,6 +5,7 @@ import {
 } from "@nestjs/common";
 import { AgreementStatus, KycStatus, RentalType } from "@prisma/client";
 import { buildAgreementPdf } from "./agreement-pdf";
+import { BookingEngine } from "../booking/booking.service";
 import {
   createLeegalityRequest,
   fetchLeegalitySignedFile,
@@ -14,7 +15,7 @@ import {
 import { prisma } from "../../lib/prisma";
 import { internalFetch, serviceUrls } from "../../lib/http";
 import type { AuthUser } from "../../lib/auth";
-import { bookingScopeWhere } from "../../lib/vehicle-rules";
+import { bookingInScope, bookingScopeWhere } from "../../lib/vehicle-rules";
 import { upsertPublicLead } from "../../lib/leads";
 import {
   assertDlCoversDropOff,
@@ -55,6 +56,10 @@ type DocInput = {
 
 @Injectable()
 export class DocumentEngine {
+  constructor(private readonly bookings: BookingEngine) {
+    bookings.registerKycReuser((bookingId) => this.applyReusable(bookingId));
+  }
+
   kycViewRoles() {
     return [...KYC_VIEW];
   }
@@ -153,7 +158,10 @@ export class DocumentEngine {
       });
     }
 
-    const latest = await prisma.kycCase.findFirst({
+    const linkedCase = booking?.id
+      ? await prisma.kycCase.findUnique({ where: { bookingId: booking.id }, include: { documents: true } })
+      : null;
+    const latest = linkedCase ?? await prisma.kycCase.findFirst({
       where: { userId },
       include: { documents: true },
       orderBy: { createdAt: "desc" },
@@ -179,7 +187,7 @@ export class DocumentEngine {
 
     const reopen =
       latest &&
-      ["REJECTED", "NOT_STARTED", "SUBMITTED", "UNDER_REVIEW"].includes(latest.status) &&
+      (Boolean(linkedCase) || ["REJECTED", "NOT_STARTED", "SUBMITTED", "UNDER_REVIEW"].includes(latest.status)) &&
       (!latest.bookingId || !booking?.id || latest.bookingId === booking.id);
 
     const kyc = reopen
@@ -309,10 +317,12 @@ export class DocumentEngine {
     });
     const now = Date.now();
     const soon = now + 30 * 86_400_000;
+    const reviewers = await this.reviewers(rows.map((row) => row.reviewedById));
     return rows.map((row) => {
       const dl = row.dlExpiresOn?.getTime();
       return {
         ...this.presentCase(row),
+        reviewedBy: row.reviewedById ? reviewers.get(row.reviewedById) ?? null : null,
         user: row.user,
         zoho: row.zoho ? { id: row.zoho.id, email: row.zoho.email, receivedAt: row.zoho.receivedAt } : null,
         dlExpired: Boolean(dl && dl < now),
@@ -322,6 +332,156 @@ export class DocumentEngine {
         ),
       };
     });
+  }
+
+  private async reviewers(ids: (string | null | undefined)[]) {
+    const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+    if (!unique.length) return new Map<string, { id: string; name: string; email: string }>();
+    const users = await prisma.user.findMany({
+      where: { id: { in: unique } },
+      select: { id: true, email: true, profile: { select: { fullName: true } } },
+    });
+    return new Map(users.map((u) => [u.id, { id: u.id, email: u.email, name: u.profile?.fullName || u.email }]));
+  }
+
+  async assertBookingScope(user: AuthUser, bookingId: string) {
+    const booking = await prisma.booking.findFirst({
+      where: { OR: [{ id: bookingId }, { publicId: bookingId }] },
+      select: { pickupBranchId: true, pickupBranch: { select: { cityId: true } } },
+    });
+    if (!booking || !bookingInScope(user, booking)) throw new NotFoundException("Booking not found");
+  }
+
+  /** KYC for one booking, falling back to the customer's latest unlinked or reusable case. */
+  async bookingKyc(bookingId: string) {
+    const booking = await prisma.booking.findFirst({
+      where: { OR: [{ id: bookingId }, { publicId: bookingId }] },
+    });
+    if (!booking) throw new NotFoundException("Booking not found");
+    const include = {
+      documents: true,
+      booking: { select: { publicId: true, status: true, endsAt: true } },
+    };
+    let kyc = await prisma.kycCase.findUnique({ where: { bookingId: booking.id }, include });
+    let linked = Boolean(kyc);
+    if (!kyc) {
+      const reusable = await this.findReusable(booking.userId, booking.endsAt);
+      kyc = reusable
+        ? await prisma.kycCase.findUnique({ where: { id: reusable.id }, include })
+        : await prisma.kycCase.findFirst({
+            where: { userId: booking.userId, bookingId: null },
+            include,
+            orderBy: { createdAt: "desc" },
+          });
+      linked = false;
+    }
+    if (!kyc) return { kyc: null, linked: false, history: [] };
+    const logs = await prisma.auditLog.findMany({
+      where: { entity: "KycCase", entityId: kyc.id },
+      orderBy: { createdAt: "desc" },
+      take: 12,
+    });
+    const people = await this.reviewers([kyc.reviewedById, ...logs.map((l) => l.actorId)]);
+    const now = Date.now();
+    const dl = kyc.dlExpiresOn?.getTime();
+    return {
+      linked,
+      kyc: {
+        ...this.presentCase(kyc),
+        reviewedBy: kyc.reviewedById ? people.get(kyc.reviewedById) ?? null : null,
+        dlExpired: Boolean(dl && dl < now),
+        dlExpiring: Boolean(dl && dl >= now && dl < now + 30 * 86_400_000),
+        dlMissesDropOff: Boolean(dl && dl < booking.endsAt.getTime()),
+      },
+      history: logs.map((l) => ({
+        id: l.id,
+        action: l.action,
+        at: l.createdAt,
+        actor: l.actorId ? people.get(l.actorId)?.name ?? "Staff" : "System",
+        notes: (l.payload as { notes?: string } | null)?.notes ?? null,
+      })),
+    };
+  }
+
+  /** Attach the customer's existing KYC to this booking. */
+  async linkBookingKyc(actorId: string, bookingId: string) {
+    const booking = await prisma.booking.findFirst({
+      where: { OR: [{ id: bookingId }, { publicId: bookingId }] },
+    });
+    if (!booking) throw new NotFoundException("Booking not found");
+    const current = await this.bookingKyc(booking.id);
+    if (current.linked) return current;
+    if (!current.kyc) throw new BadRequestException("This customer has no KYC to link");
+    if (current.kyc.status === "APPROVED") {
+      await this.applyReusable(booking.id);
+    } else {
+      await prisma.kycCase.update({ where: { id: current.kyc.id }, data: { bookingId: booking.id } });
+    }
+    await prisma.auditLog.create({
+      data: { actorId, action: "kyc.link", entity: "KycCase", entityId: current.kyc.id, payload: { bookingId: booking.id } },
+    });
+    return this.bookingKyc(booking.id);
+  }
+
+  /** Staff upload of KYC documents collected at the counter. */
+  async staffUploadKyc(
+    actorId: string,
+    bookingId: string,
+    body: { documents?: DocInput[]; dlExpiresOn?: string | null; notes?: string }
+  ) {
+    const booking = await prisma.booking.findFirst({
+      where: { OR: [{ id: bookingId }, { publicId: bookingId }] },
+    });
+    if (!booking) throw new NotFoundException("Booking not found");
+    const dlExpiresOn = parseDlExpiry(body.dlExpiresOn);
+    assertDlCoversDropOff(dlExpiresOn, booking.endsAt);
+    const incoming = (body.documents ?? []).map((doc) => this.normalizeDoc(doc, dlExpiresOn));
+    const existing = await prisma.kycCase.findUnique({
+      where: { bookingId: booking.id },
+      include: { documents: true },
+    });
+    if (!incoming.length && !(existing && dlExpiresOn)) {
+      throw new BadRequestException("Choose a document to upload");
+    }
+    if (existing?.status === "APPROVED") {
+      throw new BadRequestException("Reset the approved KYC before changing documents");
+    }
+    let kycId: string;
+    if (existing) {
+      await this.replaceCaseDocs(existing.id, incoming, {
+        bookingId: booking.id,
+        notes: body.notes?.trim() || null,
+        aadhaarLast4: existing.aadhaarLast4,
+        aadhaarHash: existing.aadhaarHash,
+        panLast4: existing.panLast4,
+        panHash: existing.panHash,
+        dlExpiresOn: dlExpiresOn ?? existing.dlExpiresOn,
+      });
+      kycId = existing.id;
+    } else {
+      const created = await prisma.kycCase.create({
+        data: {
+          userId: booking.userId,
+          bookingId: booking.id,
+          status: "SUBMITTED",
+          notes: body.notes?.trim() || null,
+          dlExpiresOn,
+          documents: { create: incoming },
+        },
+      });
+      kycId = created.id;
+    }
+    await prisma.customerProfile.updateMany({ where: { userId: booking.userId }, data: { kycStatus: "SUBMITTED" } });
+    await prisma.auditLog.create({
+      data: {
+        actorId,
+        action: "kyc.staff_upload",
+        entity: "KycCase",
+        entityId: kycId,
+        payload: { bookingId: booking.id, kinds: incoming.map((d) => d.kind) },
+      },
+    });
+    return this.bookingKyc(booking.id);
   }
 
   async markUnderReview(actorId: string, id: string) {
@@ -338,6 +498,9 @@ export class DocumentEngine {
     await prisma.customerProfile.updateMany({
       where: { userId: kyc.userId },
       data: { kycStatus: "UNDER_REVIEW" },
+    });
+    await prisma.auditLog.create({
+      data: { actorId, action: "kyc.review", entity: "KycCase", entityId: id, payload: { userId: kyc.userId } },
     });
     return this.presentCase(updated);
   }
@@ -390,7 +553,7 @@ export class DocumentEngine {
         payload: { documentIds: docs.map((d) => d.id), notes: note },
       },
     });
-    await this.notifyKyc(kyc.userId, "REJECTED", note);
+    void this.notifyKyc(kyc.userId, "REJECTED", note);
     return this.presentCase(updated);
   }
 
@@ -407,6 +570,7 @@ export class DocumentEngine {
     });
     if (!current) throw new NotFoundException("KYC case not found");
     if (status === "APPROVED") {
+      if (!current.documents.length) throw new BadRequestException("Upload KYC documents before approving");
       assertDlCoversDropOff(current.dlExpiresOn, current.booking?.endsAt ?? null);
     }
     const now = new Date();
@@ -415,7 +579,7 @@ export class DocumentEngine {
       where: { id },
       data: {
         status,
-        notes: notes?.trim() || current.notes,
+        notes: notes?.trim() || (status === "APPROVED" ? null : current.notes),
         reviewedAt: now,
         reviewedById: actorId,
         validUntil,
@@ -443,15 +607,31 @@ export class DocumentEngine {
         payload: { userId: kyc.userId, bookingId: kyc.bookingId, notes: kyc.notes },
       },
     });
-    if (status === "APPROVED" && kyc.bookingId) {
-      await internalFetch(
-        serviceUrls().booking,
-        `/internal/bookings/${kyc.bookingId}/kyc-approved`,
-        { method: "POST", body: "{}" }
-      ).catch(() => undefined);
+    if (status === "APPROVED") {
+      if (kyc.bookingId) await this.onKycApproved(kyc.bookingId);
+      const waiting = await prisma.booking.findMany({
+        where: { userId: kyc.userId, status: "AWAITING_KYC", ...(kyc.bookingId ? { id: { not: kyc.bookingId } } : {}) },
+        select: { id: true },
+      });
+      for (const row of waiting) {
+        const own = await prisma.kycCase.findUnique({ where: { bookingId: row.id } });
+        if (own) continue;
+        await this.applyReusable(row.id).catch(() => undefined);
+      }
     }
-    await this.notifyKyc(kyc.userId, status, kyc.notes);
+    void this.notifyKyc(kyc.userId, status, kyc.notes);
     return this.presentCase(kyc);
+  }
+
+  /** Advance the booking and prepare the agreement draft so the next step is ready. */
+  private async onKycApproved(bookingId: string) {
+    const booking = await this.bookings.kycApproved(bookingId);
+    if (booking?.status !== "AWAITING_SIGNATURE") return;
+    const open = booking.agreements.some((a) => a.status !== "VOID");
+    if (open) return;
+    await this.generateAgreement(booking.id).catch((err) => {
+      console.error("auto agreement failed", booking.id, err);
+    });
   }
 
   async applyReusable(bookingId: string) {
@@ -466,11 +646,7 @@ export class DocumentEngine {
       dlExpiresOn: existing.dlExpiresOn,
       dropOff: booking.endsAt,
     })) {
-      await internalFetch(
-        serviceUrls().booking,
-        `/internal/bookings/${booking.id}/kyc-approved`,
-        { method: "POST", body: "{}" }
-      ).catch(() => undefined);
+      await this.onKycApproved(booking.id);
       return { reused: true, kycId: existing.id };
     }
     const reusable = await this.findReusable(booking.userId, booking.endsAt);
@@ -597,6 +773,13 @@ export class DocumentEngine {
       if (!kycOk) {
         throw new BadRequestException("KYC must be APPROVED before generating a self-drive agreement");
       }
+      const linked = await prisma.kycCase.findUnique({ where: { bookingId: ctx.booking.id } });
+      if (linked?.status !== "APPROVED") {
+        const reusable = await this.findReusable(ctx.booking.userId, ctx.booking.endsAt);
+        if (reusable) await this.cloneReusable(reusable, ctx.booking.userId, ctx.booking.id, {});
+      } else if (ctx.booking.status === "AWAITING_KYC") {
+        await this.bookings.kycApproved(ctx.booking.id);
+      }
     }
     const open = await prisma.agreement.findFirst({
       where: { bookingId: ctx.booking.id, status: { in: ["DRAFT", "SENT", "SIGNED", "WAIVED"] } },
@@ -645,7 +828,12 @@ export class DocumentEngine {
     const ctx = await this.agreementContext(agreement.bookingId);
     const email = ctx.booking.user.email?.trim().toLowerCase();
     if (!email) throw new BadRequestException("Customer email is required for the Leegality invite");
-    const pdf = this.pdfFor(ctx, agreement.htmlSnapshot);
+    let html = agreement.htmlSnapshot;
+    if (agreement.status === "DRAFT") {
+      html = this.renderAgreement(ctx.template.html, ctx.fields);
+      await prisma.agreement.update({ where: { id }, data: { htmlSnapshot: html, templateId: ctx.template.id } });
+    }
+    const pdf = this.pdfFor(ctx, html);
     const live = leegalityLiveReady();
     let leegalityId = `lg_mock_${agreement.id}`;
     let signUrl: string | null = null;
@@ -687,7 +875,7 @@ export class DocumentEngine {
       });
     }
     const web = (process.env.WEB_ORIGIN || process.env.WEB_URL || "http://localhost:3000").replace(/\/$/, "");
-    await internalFetch(serviceUrls().notification, "/internal/notify", {
+    void internalFetch(serviceUrls().notification, "/internal/notify", {
       method: "POST",
       body: JSON.stringify({
         template: "leegality_invite",
@@ -762,6 +950,17 @@ export class DocumentEngine {
   async markSigned(id: string, actorId: string, body?: { signedPdfUrl?: string; notes?: string }) {
     const agreement = await this.requireAgreement(id);
     if (agreement.status === "VOID") throw new BadRequestException("Cannot sign a voided agreement");
+    if (agreement.status === "SIGNED" || agreement.status === "WAIVED") {
+      await this.bookings.agreementSigned(agreement.bookingId);
+      return { ok: true, agreementId: id };
+    }
+    if (agreement.status === "DRAFT") {
+      const ctx = await this.agreementContext(agreement.bookingId);
+      await prisma.agreement.update({
+        where: { id },
+        data: { htmlSnapshot: this.renderAgreement(ctx.template.html, ctx.fields), templateId: ctx.template.id },
+      });
+    }
     const wetInk = body?.signedPdfUrl?.trim();
     const envelope =
       agreement.envelope ??
@@ -814,6 +1013,16 @@ export class DocumentEngine {
       await prisma.signatureEnvelope.update({
         where: { id: agreement.envelope.id },
         data: { status: "VOID" },
+      });
+    }
+    if (
+      (agreement.status === "SIGNED" || agreement.status === "WAIVED") &&
+      agreement.booking.status === "CONFIRMED" &&
+      agreement.booking.rentalType === "SELF_DRIVE"
+    ) {
+      await prisma.booking.update({ where: { id: agreement.bookingId }, data: { status: "AWAITING_SIGNATURE" } });
+      await prisma.bookingStatusHistory.create({
+        data: { bookingId: agreement.bookingId, from: "CONFIRMED", to: "AWAITING_SIGNATURE", reason: `agreement voided: ${reason}` },
       });
     }
     let reissued: Awaited<ReturnType<DocumentEngine["generateAgreement"]>> | null = null;
@@ -879,7 +1088,11 @@ export class DocumentEngine {
           : null;
     return {
       filename: `${agreement.booking.publicId}${signed ? "-signed" : ""}.pdf`,
-      buffer: this.pdfFor(ctx, agreement.htmlSnapshot, signed ? stamp || "SIGNED" : null),
+      buffer: this.pdfFor(
+        ctx,
+        agreement.status === "DRAFT" ? this.renderAgreement(ctx.template.html, ctx.fields) : agreement.htmlSnapshot,
+        signed ? stamp || "SIGNED" : null
+      ),
     };
   }
 
@@ -905,7 +1118,11 @@ export class DocumentEngine {
       orderBy: { createdAt: "desc" },
       take: 200,
     });
-    return rows.map((row) => this.presentAgreement(row));
+    const people = await this.reviewers(rows.map((row) => row.waivedById));
+    return rows.map((row) => ({
+      ...this.presentAgreement(row),
+      signedBy: row.waivedById ? people.get(row.waivedById)?.name ?? null : null,
+    }));
   }
 
   listTemplates() {
@@ -1017,6 +1234,7 @@ export class DocumentEngine {
       panHash: string | null;
       dlExpiresOn: Date | null;
       validUntil: Date | null;
+      reviewedById?: string | null;
       documents: { kind: string; url: string; publicId: string | null; mimeType: string | null; bytes: number | null; expiresOn: Date | null }[];
     },
     userId: string,
@@ -1039,6 +1257,7 @@ export class DocumentEngine {
       status: "APPROVED" as const,
       notes: "Reused approved KYC (12-month validity)",
       reviewedAt: now,
+      reviewedById: source.reviewedById ?? null,
       validUntil,
       aadhaarLast4: extra.aadhaarStamp?.last4 ?? source.aadhaarLast4,
       aadhaarHash: extra.aadhaarStamp?.hash ?? source.aadhaarHash,
@@ -1046,6 +1265,21 @@ export class DocumentEngine {
       panHash: extra.panStamp?.hash ?? source.panHash,
       dlExpiresOn,
     };
+    if (existing) {
+      await prisma.kycDocument.deleteMany({ where: { kycCaseId: existing.id } });
+      await prisma.kycDocument.createMany({
+        data: source.documents.map((doc) => ({
+          kycCaseId: existing.id,
+          kind: doc.kind,
+          url: doc.url,
+          publicId: doc.publicId,
+          mimeType: doc.mimeType,
+          bytes: doc.bytes,
+          expiresOn: doc.expiresOn,
+          status: "VERIFIED",
+        })),
+      });
+    }
     const kyc = existing
       ? await prisma.kycCase.update({
           where: { id: existing.id },
@@ -1075,13 +1309,7 @@ export class DocumentEngine {
       where: { userId },
       data: { kycStatus: "APPROVED", kycApprovedAt: now, kycValidUntil: validUntil },
     });
-    if (bookingId) {
-      await internalFetch(
-        serviceUrls().booking,
-        `/internal/bookings/${bookingId}/kyc-approved`,
-        { method: "POST", body: "{}" }
-      ).catch(() => undefined);
-    }
+    if (bookingId) await this.onKycApproved(bookingId);
     return this.presentCase(kyc);
   }
 
@@ -1127,6 +1355,7 @@ export class DocumentEngine {
         panHash: extra.panHash,
         dlExpiresOn: extra.dlExpiresOn,
         reviewedAt: null,
+        reviewedById: null,
         validUntil: null,
       },
       include: { documents: true, booking: { select: { publicId: true, status: true, endsAt: true } } },
@@ -1381,7 +1610,10 @@ export class DocumentEngine {
       where: { leegalityId },
       include: { agreement: true },
     });
-    if (!envelope) return { ok: true, ignored: true };
+    if (!envelope || envelope.agreement.status === "VOID") return { ok: true, ignored: true };
+    if (opts.agreementStatus === "SENT" && ["SIGNED", "WAIVED"].includes(envelope.agreement.status)) {
+      return { ok: true, ignored: true };
+    }
     await prisma.signatureEnvelope.update({
       where: { id: envelope.id },
       data: { status: opts.envelopeStatus, lastWebhookAt: new Date() },
@@ -1394,11 +1626,7 @@ export class DocumentEngine {
       },
     });
     if (opts.agreementStatus === "SIGNED" || opts.agreementStatus === "WAIVED") {
-      await internalFetch(
-        serviceUrls().booking,
-        `/internal/bookings/${envelope.agreement.bookingId}/agreement-signed`,
-        { method: "POST", body: "{}" }
-      ).catch(() => undefined);
+      await this.bookings.agreementSigned(envelope.agreement.bookingId);
     }
     return { ok: true, agreementId: envelope.agreementId };
   }
@@ -1430,7 +1658,7 @@ export class DocumentEngine {
     const city = booking.pickupBranch.city;
     const template = await this.matchTemplate(city.id, booking.rentalType);
     const customer = booking.user.profile?.fullName || booking.user.email;
-    const inDate = (d: Date) => d.toLocaleString("en-IN");
+    const inDate = (d: Date) => d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
     const fields = {
       publicId: booking.publicId,
       customer,

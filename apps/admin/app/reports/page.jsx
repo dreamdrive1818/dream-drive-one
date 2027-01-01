@@ -2,9 +2,8 @@
 
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { api, getToken } from "../../lib/api";
+import { api, apiBlob } from "../../lib/api";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 const TABS = [
   ["revenue", "Revenue"],
   ["bookings", "Bookings"],
@@ -32,18 +31,7 @@ function monthStartIst() {
 }
 
 async function downloadCsv(path, filename) {
-  const res = await fetch(`${API}${path}`, {
-    headers: {
-      Authorization: getToken() ? `Bearer ${getToken()}` : "",
-      "x-ops-city-id": localStorage.getItem("dd_ops_city") || "",
-      "x-ops-branch-id": localStorage.getItem("dd_ops_branch") || "",
-    },
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.message || data.error || "Export failed");
-  }
-  const blob = await res.blob();
+  const blob = await apiBlob(path);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

@@ -138,7 +138,7 @@ export default function GetawaysPage() {
         </div>
         <div className="row" style={{ alignItems: "center", gap: 12 }}>
           <button type="submit" disabled={savingSection}>{savingSection ? "Saving…" : "Save section"}</button>
-          {sectionMsg ? <span style={{ color: "green" }}>{sectionMsg}</span> : null}
+          {sectionMsg ? <span className="ok">{sectionMsg}</span> : null}
         </div>
       </form>
 

@@ -88,7 +88,7 @@ export default function PartnerLedgerPage() {
         </Link>
       </div>
       <h2 data-guide="ledger-balance">Ledger</h2>
-      <p className="muted">Balance {inr(ledger.balancePaise)}. CITY_MANAGER can propose a settlement; only Finance can mark it paid.</p>
+      <p className="muted">Balance {inr(ledger.balancePaise)}. Hire refunds after a completed trip post as adjustments. CITY_MANAGER can propose a settlement; only Finance can mark it paid.</p>
       {error && <p className="err">{error}</p>}
 
       {canGenerate && (
@@ -154,7 +154,7 @@ export default function PartnerLedgerPage() {
             {!(ledger.entries || []).length && (
               <tr>
                 <td colSpan={5} className="muted">
-                  No ledger entries yet. They post when a partner trip is completed.
+                  No ledger entries yet. They post when a partner trip is completed. Later hire refunds appear as adjustments.
                 </td>
               </tr>
             )}

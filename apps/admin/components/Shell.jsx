@@ -2,11 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { api, getOpsBranch, getOpsCity, getToken, peekApi, prefetch, setOpsScope } from "../lib/api";
+import { api, clearApiCache, getOpsBranch, getOpsCity, getToken, peekApi, prefetch, setOpsScope, setToken } from "../lib/api";
+import { AlertsProvider, NavBadge, NotificationBell, SectionAlerts } from "./Alerts";
+import Feedback from "./Feedback";
+import { notify } from "../lib/toast";
 import { useEffect, useMemo, useState } from "react";
 import { NAV, canAccessPath, groupedNav, isStaff, roleLabel } from "../lib/rbac";
 import { GROUP_ICONS, Icon, NAV_ICONS } from "./icons";
 import StaffLoginModal from "./StaffLoginModal";
+import ThemeToggle from "./ThemeToggle";
 import {
   GuideFab,
   GuideIntro,
@@ -26,6 +30,8 @@ export default function Shell({ children }) {
   const [navOpen, setNavOpen] = useState(false);
   const [collapsed, setCollapsed] = useState({});
   const [loginGate, setLoginGate] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [navQuery, setNavQuery] = useState("");
 
   const roles = me?.roles || [];
   const isSuper = roles.includes("SUPER_ADMIN");
@@ -91,9 +97,13 @@ export default function Shell({ children }) {
           }
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelled) return;
-        localStorage.removeItem("dd_token");
+        if (err?.status !== 401 && err?.status !== 403) {
+          notify.error(err?.message || "Could not load your account");
+          return;
+        }
+        setToken("");
         if (isBookingDeepLink) setLoginGate(true);
         else router.replace("/login");
       });
@@ -173,7 +183,16 @@ export default function Shell({ children }) {
   const pageTitle = activeNav?.[1] || "Admin";
   const pageIcon = NAV_ICONS[activeNav?.[0]] || "layout";
   const roleNames = roles.filter((r) => r !== "CUSTOMER").map(roleLabel).join(" · ");
-  const navGroups = groupedNav(roles);
+  const query = navQuery.trim().toLowerCase();
+  const navGroups = groupedNav(roles)
+    .map((group) => (query ? { ...group, items: group.items.filter(([, name]) => name.toLowerCase().includes(query)) } : group))
+    .filter((group) => group.items.length);
+
+  function refreshPage() {
+    clearApiCache();
+    setRefreshKey((k) => k + 1);
+    window.dispatchEvent(new CustomEvent("dd-mutated", { detail: { path: "", failed: true } }));
+  }
 
   function toggleGroup(key) {
     if (!key) return;
@@ -192,6 +211,9 @@ export default function Shell({ children }) {
     return (
       <>
         <div className="login-screen">
+          <div className="login-theme">
+            <ThemeToggle />
+          </div>
           <p className="muted">Booking task — sign in to continue</p>
         </div>
         <StaffLoginModal open title="Sign in to open this booking" onSuccess={() => setLoginGate(false)} />
@@ -201,6 +223,7 @@ export default function Shell({ children }) {
 
   return (
     <GuideProvider path={path}>
+    <AlertsProvider enabled={Boolean(me?.id)} scope={`${cityId}-${branchId}`}>
     <div className={`shell${navOpen ? " is-nav-open" : ""}`}>
       <header className="topbar">
         <button
@@ -217,8 +240,15 @@ export default function Shell({ children }) {
           <Icon name={pageIcon} size={16} />
           <span>{pageTitle}</span>
         </strong>
-        <GuideLaunchButton compact />
-        <span className="muted topbar-email">{me?.email || ""}</span>
+        <div className="topbar-actions">
+          <button type="button" className="dd-icon-btn" aria-label="Refresh this page" title="Refresh this page" onClick={refreshPage}>
+            <Icon name="refresh" size={17} />
+          </button>
+          <NotificationBell />
+          <ThemeToggle compact />
+          <GuideLaunchButton compact />
+          <span className="muted topbar-email">{me?.email || ""}</span>
+        </div>
       </header>
       <button
         type="button"
@@ -269,10 +299,26 @@ export default function Shell({ children }) {
             <p className="scope-lock">{isBranchLocked ? lockedLabel : "All locations"}</p>
           )}
         </div>
+        <input
+          className="nav-search"
+          type="search"
+          placeholder="Find a section…"
+          aria-label="Find a section"
+          value={navQuery}
+          onChange={(e) => setNavQuery(e.target.value)}
+          onKeyDown={(e) => {
+            const first = navGroups[0]?.items[0]?.[0];
+            if (e.key === "Enter" && query && first) {
+              router.push(first);
+              setNavQuery("");
+            }
+          }}
+        />
         <nav data-guide="nav">
+          {query && !navGroups.length ? <p className="muted">No section matches.</p> : null}
           {navGroups.map((group) => {
             const current = group.items.some(([href]) => linkActive(href));
-            const open = !group.key || !collapsed[group.key] || current;
+            const open = Boolean(query) || !group.key || !collapsed[group.key] || current;
             return (
               <div
                 key={group.key || "home"}
@@ -297,6 +343,7 @@ export default function Shell({ children }) {
                       <Link key={href} href={href} className={linkActive(href) ? "active" : ""}>
                         <Icon name={NAV_ICONS[href] || "layout"} size={16} />
                         <span>{label}</span>
+                        <NavBadge href={href} />
                       </Link>
                     ))
                   : null}
@@ -318,7 +365,8 @@ export default function Shell({ children }) {
           <button
             className="ghost aside-foot"
             onClick={() => {
-              localStorage.removeItem("dd_token");
+              setToken("");
+              setMe(null);
               router.replace("/login");
             }}
           >
@@ -327,14 +375,17 @@ export default function Shell({ children }) {
           </button>
         </div>
       </aside>
-      <main key={`${cityId}-${branchId}`}>
+      <main key={`${cityId}-${branchId}-${refreshKey}`}>
         <SectionGuideBar />
+        {activeNav && path === activeNav[0] ? <SectionAlerts section={activeNav[0]} /> : null}
         {children}
       </main>
       <GuideFab />
       <GuideIntro />
       <GuideOverlay />
+      <Feedback />
     </div>
+    </AlertsProvider>
     </GuideProvider>
   );
 }

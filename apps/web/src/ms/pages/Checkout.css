@@ -404,6 +404,16 @@
   gap: 0.5rem;
   margin-top: 0.8rem;
 }
+.checkout-doorstep {
+  margin-top: 0.8rem;
+  display: grid;
+  gap: 0.35rem;
+}
+.checkout-doorstep p {
+  margin: 0;
+  font-size: 1.25rem;
+  color: var(--ck-muted);
+}
 
 .checkout-chip {
   display: inline-flex;

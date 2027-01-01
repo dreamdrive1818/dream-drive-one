@@ -131,6 +131,19 @@ export function isoToDatetimeLocal(iso) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+export function addHoursIso(iso, hours) {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return "";
+  return new Date(d.getTime() + Number(hours) * 3_600_000).toISOString();
+}
+
+export function tripHourCount(fromIso, toIso) {
+  const from = new Date(fromIso).getTime();
+  const to = new Date(toIso).getTime();
+  if (!Number.isFinite(from) || !Number.isFinite(to) || !(to > from)) return 0;
+  return Math.round((to - from) / 3_600_000);
+}
+
 export function datetimeLocalToIso(local) {
   if (!local) return "";
   const d = new Date(local);
@@ -393,7 +406,7 @@ export function pricingRuleForType(pricingRules, rentalType, atIso) {
  * Live trip estimate from a pricing rule + pickup/return ISO times.
  * ≤12h → under-12 package; >12h → N × 24h day rate.
  */
-export function estimateTripPrice(rule, fromIso, toIso, rentalType = "SELF_DRIVE") {
+export function estimateTripPrice(rule, fromIso, toIso, rentalType = "SELF_DRIVE", doorstep = {}) {
   if (!rule || !fromIso || !toIso) return null;
   const from = new Date(fromIso);
   const to = new Date(toIso);
@@ -410,6 +423,8 @@ export function estimateTripPrice(rule, fromIso, toIso, rentalType = "SELF_DRIVE
   const dailyPaise = rule.dailyPaise || 0;
   const depositPaise = rule.depositPaise || 0;
   const extraKmPaise = rule.extraKmPaise;
+  const pickupFeePaise = doorstep.pickup ? Math.max(0, Number(doorstep.pickupPaise) || 0) : 0;
+  const dropFeePaise = doorstep.drop ? Math.max(0, Number(doorstep.dropPaise) || 0) : 0;
 
   let mode = "daily";
   let rentalPaise = 0;
@@ -441,12 +456,16 @@ export function estimateTripPrice(rule, fromIso, toIso, rentalType = "SELF_DRIVE
     under12Paise,
     dailyPaise,
     rentalPaise,
+    pickupFeePaise,
+    dropFeePaise,
     depositPaise,
     extraKmPaise,
-    // Trip total is rental only — deposit is due at pickup, not in trip total.
-    totalPaise: rentalPaise,
+    // Trip total is rental plus doorstep fees. Deposit is due at pickup, not in trip total.
+    totalPaise: rentalPaise + pickupFeePaise + dropFeePaise,
     breakdown: [
       { label, amountPaise: rentalPaise },
+      ...(doorstep.pickup ? [{ label: "Doorstep pickup", amountPaise: pickupFeePaise }] : []),
+      ...(doorstep.drop ? [{ label: "Doorstep drop", amountPaise: dropFeePaise }] : []),
       ...(depositPaise > 0
         ? [{ label: "Security deposit (due at pickup)", amountPaise: depositPaise }]
         : []),

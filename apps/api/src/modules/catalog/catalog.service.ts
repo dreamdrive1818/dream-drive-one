@@ -736,6 +736,10 @@ export class CatalogService {
         featured: Boolean(body.featured ?? false),
         displayOrder: Number(body.displayOrder ?? 999),
         tokenPaise: tokenPaiseFrom(body, 50000),
+        doorstepPickup: body.doorstepPickup == null ? true : Boolean(body.doorstepPickup),
+        doorstepDrop: body.doorstepDrop == null ? true : Boolean(body.doorstepDrop),
+        pickupPaise: feePaiseFrom(body.pickupPaise, "Pickup price"),
+        dropPaise: feePaiseFrom(body.dropPaise, "Drop price"),
         images: Array.isArray(body.images)
           ? {
               create: (body.images as { url?: string }[])
@@ -768,6 +772,10 @@ export class CatalogService {
         featured: body.featured != null ? Boolean(body.featured) : undefined,
         displayOrder: body.displayOrder != null ? Number(body.displayOrder) : undefined,
         tokenPaise: body.tokenPaise != null ? tokenPaiseFrom(body) : undefined,
+        doorstepPickup: body.doorstepPickup != null ? Boolean(body.doorstepPickup) : undefined,
+        doorstepDrop: body.doorstepDrop != null ? Boolean(body.doorstepDrop) : undefined,
+        pickupPaise: body.pickupPaise != null ? feePaiseFrom(body.pickupPaise, "Pickup price") : undefined,
+        dropPaise: body.dropPaise != null ? feePaiseFrom(body.dropPaise, "Drop price") : undefined,
       },
     });
     if (Array.isArray(body.images)) {
@@ -1168,6 +1176,14 @@ export class CatalogService {
     if (value && RENTAL_TYPES.has(value)) return value as RentalType;
     return "SELF_DRIVE";
   }
+}
+
+function feePaiseFrom(value: unknown, label: string) {
+  if (value == null || value === "") return 0;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || n < 0) throw new BadRequestException(`${label} cannot be negative`);
+  if (n > 10_000_000) throw new BadRequestException(`${label} is too high`);
+  return n;
 }
 
 function tokenPaiseFrom(body: Record<string, unknown>, fallback = 50000) {

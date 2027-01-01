@@ -13,18 +13,24 @@ const GUIDES = {
     step("Start here", "This is the Dream-Drive ops home. Numbers follow the city and branch you pick.", `${MAIN} .dash-hello, ${MAIN} h2`, "Use the left Location switcher any time."),
     step("Filter the day", "Set city, branch, and dates, then Filter. Today jumps back to the live day.", `${MAIN} form.row, ${MAIN} form`, "Filters apply to dashboard cards only."),
     step("Open a queue", "Metric cards jump into the matching list: KYC, bookings, workshop, payments.", `${MAIN} .card-metric, ${MAIN} .grid`, "Click a card to work that queue."),
+    step("Needs attention", "The most urgent work across every section is listed here.", `${MAIN} .dash-split`),
+    step("Notifications", "The bell collects pending work and recent activity. Badges in the menu show counts per section.", ".dd-bell"),
     step("Quick actions", "Shortcuts open the modules your role can use.", `${MAIN} .dash-quick, ${MAIN} .dash-quick-grid`),
     step("Need a walkthrough?", "Every section has its own step-by-step guide. Use Guide on that page whenever you need it.", "[data-guide='section-guide']"),
   ]),
   "/bookings": page("Bookings", "Find, filter, and open every rental.", [
-    step("Booking desk", "Search by id, guest, or plate. Switch list and calendar views.", `${MAIN} h2`),
+    step("Create a booking", "Use New booking to send the customer through the online flow, or Offline booking for walk-ins and counter payments.", `${MAIN} .page-head, ${MAIN} h2`),
     step("Status and dates", "Filter by status, city window, or pickup day before you assign a car.", `${MAIN} .bookings-toolbar, ${MAIN} .row, ${MAIN} form`),
     step("Open a trip", "Click a booking card or row to run handover, KYC, payment, and return tasks.", `${MAIN} .booking-grid, ${MAIN} table, ${MAIN} .card`),
   ]),
   "/bookings/:id": page("Booking detail", "Run one trip from assign to return.", [
     step("Trip header", "Public id, guest, car, and live status sit at the top.", `${MAIN} .bd-hero, ${MAIN} h2`),
-    step("Task tabs", "Move through overview, assign, KYC, agreement, handover, return, and payments.", `${MAIN} .bd-tabs, ${MAIN} .tabs`),
-    step("Assign a car", "Pick an insured vehicle of the same model. Partner cars need an active contract.", `${MAIN} select, ${MAIN} .bd-section`),
+    step("Checklist", "Each step shows what is done. Click a step to work on it.", `${MAIN} .bd-progress`),
+    step("Task tabs", "Customer, payments, KYC approval, agreement, assignment and handover all happen here. A dot marks steps that still need attention.", `${MAIN} .bd-tabs, ${MAIN} .tabs`),
+    step("Current task", "Actions save instantly and the status updates on its own.", `${MAIN} .bd-section`),
+    step("Edit anything", "Use Edit booking on staff and online trips to change the car, dates, branches, doorstep pickup or drop, amounts, and customer details.", `${MAIN} .bd-hero, ${MAIN} .bd-section`),
+    step("Status", "Follow the next-step button. Status usually moves on its own. Use Correct the status only for a mistake, and reopen a cancelled booking if needed.", `${MAIN} .bd-status-flow, ${MAIN} .bd-section`),
+    step("Refunds", "Cancel with no refund, the policy, a full refund, or any custom amount. You can also refund later from Payments. Completed partner trips post the refund on the final ledger.", `${MAIN} .bd-section`),
     step("Close the trip", "Record return inspection, settle damage, then the booking completes.", `${MAIN} .bd-jump, ${MAIN} button`),
   ]),
   "/fleet": page("Fleet", "Catalog cars and physical plates.", [
@@ -55,7 +61,7 @@ const GUIDES = {
   "/kyc": page("KYC", "Review guest identity before handover.", [
     step("Queue", "Pending cases sit here until staff approve or reject documents.", `${MAIN} h2`),
     step("Open a case", "Check ID photos and match them to the booking guest.", `${MAIN} table, ${MAIN} .card`),
-    step("Decide", "Approve to unlock signature and handover. Reject with a clear reason.", `${MAIN} button`),
+    step("Decide", "Open a case and approve it to prepare the agreement, or reject with a clear reason.", `${MAIN} tbody button, ${MAIN} button`),
   ]),
   "/agreements": page("Agreements", "Rental PDFs and e-sign status.", [
     step("Agreement list", "See who has signed and who is still waiting.", `${MAIN} h2`),
@@ -98,7 +104,7 @@ const GUIDES = {
   "/partners/:id/ledger": page("Partner ledger", "Earnings, commission, and payouts.", [
     step("Balance", "Positive balance is unpaid partner earning after commission and penalties.", "[data-guide='ledger-balance'], " + `${MAIN} h2`),
     step("Generate settlement", "Pick a period to bundle unclaimed ledger lines.", "[data-guide='ledger-generate'], " + `${MAIN} form, ${MAIN} .card`),
-    step("Entries", "TRIP_EARNING is gross. COMMISSION is Dream-Drive share. Empty means no completed partner trip yet.", "[data-guide='ledger-entries'], " + `${MAIN} table`),
+    step("Entries", "TRIP_EARNING is gross. COMMISSION is Dream-Drive share. A later hire refund posts ADJUSTMENT rows so the final partner balance follows the money returned.", "[data-guide='ledger-entries'], " + `${MAIN} table`),
   ]),
   "/tickets": page("Tickets", "Guest support queue.", [
     step("Inbox", "Filter open tickets and assign an owner.", `${MAIN} h2`),
@@ -114,6 +120,7 @@ const GUIDES = {
   ]),
   "/payments": page("Payments", "Tokens, balances, refunds.", [
     step("Money desk", "Match Razorpay collections to bookings.", `${MAIN} h2`),
+    step("Refunds", "Open a booking from here, or refund a single payment. Booking refunds can be policy, full, or custom, and they update finance net and the partner ledger.", `${MAIN} table`),
     step("Failures", "Retry or follow up failed tokens before the hold expires.", `${MAIN} table`),
   ]),
   "/settlements": page("Settlements", "Partner period payouts.", [

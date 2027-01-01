@@ -113,6 +113,26 @@ export const NOTIFICATION_TEMPLATES: {
     ),
   },
   {
+    key: "booking_online_invite",
+    channel: "email",
+    subject: "Complete your Dream Drive booking {{publicId}}",
+    body: shell(
+      "Your booking",
+      "Finish your booking online",
+      `${note("Hi {{customerName}}, our team has created booking <strong>{{publicId}}</strong> for you. Sign in with <strong>{{customerEmail}}</strong> to continue.")}
+      ${facts(
+        fact("Car", "{{carName}}") +
+          fact("Rental", "{{rentalType}}", true) +
+          fact("From", "{{startsAt}}") +
+          fact("To", "{{endsAt}}", true) +
+          fact("Pickup", "{{branch}}, {{city}}") +
+          fact("Hire", "{{amount}}", true) +
+          fact("Next step", "{{nextStep}}")
+      )}
+      ${button("{{actionUrl}}", "Open my booking")}`
+    ),
+  },
+  {
     key: "payment_receipt",
     channel: "email",
     subject: "Payment receipt {{invoiceNumber}} — {{publicId}}",

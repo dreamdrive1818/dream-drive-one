@@ -1,107 +1,59 @@
 "use client";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { api, getToken } from "../../lib/api";
-
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
-
-async function downloadAdminPdf(invoice) {
-  const res = await fetch(`${API}/v1/admin/invoices/${invoice.id}/pdf`, {
-    headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : {},
-  });
-  if (!res.ok) throw new Error("Could not download PDF");
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${invoice.number}.pdf`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-const INR = (p) => `₹${(p / 100).toLocaleString("en-IN")}`;
-const STATUS_COLORS = {
-  SUCCESS: "#16a34a",
-  CREATED: "#94a3b8",
-  PENDING: "#eab308",
-  FAILED: "#dc2626",
-  REFUNDED: "#7c3aed",
-  PARTIALLY_REFUNDED: "#c084fc",
-};
+import { api, openPdf } from "../../lib/api";
+import { dateTime, label, paymentMethod, rupees as INR, toPaise } from "../../lib/format";
+import { notify } from "../../lib/toast";
+import { PAY_METHODS } from "../../components/BookingPayments";
+import { ConfirmModal } from "../../components/Modal";
 
 function Tabs({ active, onChange }) {
-  const tabs = ["Payments", "Invoices", "Deposits", "Recon"];
+  const tabs = [["payments", "Payments"], ["invoices", "Invoices"], ["deposits", "Deposits"], ["recon", "Reconciliation"]];
   return (
-    <div style={{ display: "flex", gap: 0, marginBottom: 16 }}>
-      {tabs.map((t) => (
-        <button
-          key={t}
-          onClick={() => onChange(t.toLowerCase())}
-          style={{
-            padding: "8px 20px",
-            border: "1px solid #d1d5db",
-            borderBottom: active === t.toLowerCase() ? "2px solid #1d4ed8" : "1px solid #d1d5db",
-            background: active === t.toLowerCase() ? "#eff6ff" : "#fff",
-            fontWeight: active === t.toLowerCase() ? 600 : 400,
-            cursor: "pointer",
-            fontSize: 14,
-          }}
-        >
-          {t}
-        </button>
+    <div className="tabs">
+      {tabs.map(([id, name]) => (
+        <button key={id} type="button" className={active === id ? "active" : ""} onClick={() => onChange(id)}>{name}</button>
       ))}
     </div>
   );
 }
 
+function BookingLink({ row }) {
+  if (!row.bookingId) return row.booking?.publicId || "—";
+  return <Link className="dd-id" href={`/bookings/${row.bookingId}?tab=payments`}>{row.booking?.publicId || "Booking"}</Link>;
+}
+
+function Empty({ cols, text }) {
+  return <tr><td colSpan={cols} className="muted">{text}</td></tr>;
+}
+
 function RefundModal({ payment, onClose, onDone }) {
-  const [amount, setAmount] = useState(payment.amountPaise / 100);
+  const refunded = (payment.refunds || []).reduce((s, r) => s + r.amountPaise, 0);
+  const max = (payment.amountPaise - refunded) / 100;
+  const [amount, setAmount] = useState(max);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   async function submit() {
     setBusy(true);
-    setError("");
     try {
-      await api(`/v1/admin/payments/${payment.id}/refund`, {
-        method: "POST",
-        body: { amountPaise: Math.round(amount * 100) },
-      });
-      onDone();
+      await api(`/v1/admin/payments/${payment.id}/refund`, { method: "POST", body: { amountPaise: toPaise(amount) } });
+      await onDone();
+      notify.success(`Refund of ${INR(toPaise(amount))} issued`);
     } catch (e) {
-      setError(e.message);
-    } finally {
+      notify.error(e);
       setBusy(false);
     }
   }
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999 }}>
-      <div style={{ background: "#fff", borderRadius: 12, padding: 24, minWidth: 340 }}>
-        <h3 style={{ margin: 0 }}>Issue Refund</h3>
-        <p style={{ color: "#64748b", fontSize: 13 }}>
-          Booking: {payment.booking?.publicId} · Paid: {INR(payment.amountPaise)}
-        </p>
-        {error && <p style={{ color: "#dc2626", fontSize: 13 }}>{error}</p>}
-        <label style={{ display: "block", marginBottom: 8 }}>
-          Refund amount (₹)
-          <input
-            type="number"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            style={{ display: "block", width: "100%", padding: 8, border: "1px solid #d1d5db", borderRadius: 6, marginTop: 4 }}
-          />
-        </label>
-        <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-          <button onClick={submit} disabled={busy} style={{ padding: "8px 16px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer" }}>
-            {busy ? "Processing…" : "Refund"}
-          </button>
-          <button onClick={onClose} style={{ padding: "8px 16px", background: "#e2e8f0", border: "none", borderRadius: 6, cursor: "pointer" }}>
-            Cancel
-          </button>
-        </div>
-      </div>
-    </div>
+    <ConfirmModal open title="Issue refund" confirmLabel="Refund" danger busy={busy} disabled={!(Number(amount) > 0) || Number(amount) > max} onConfirm={submit} onClose={onClose}>
+      <p className="muted">Booking {payment.booking?.publicId} · Paid {INR(payment.amountPaise)}{refunded ? ` · Already refunded ${INR(refunded)}` : ""}</p>
+      <label>
+        Refund amount (₹)
+        <input type="number" min="1" max={max} value={amount} onChange={(e) => setAmount(e.target.value)} />
+      </label>
+    </ConfirmModal>
   );
 }
 
@@ -109,198 +61,142 @@ function OfflineModal({ onClose, onDone }) {
   const [bookingId, setBookingId] = useState("");
   const [amount, setAmount] = useState("");
   const [kind, setKind] = useState("TOKEN");
+  const [method, setMethod] = useState("CASH");
+  const [reference, setReference] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   async function submit() {
-    if (!bookingId || !amount) return;
     setBusy(true);
-    setError("");
     try {
       await api("/v1/admin/payments/offline", {
         method: "POST",
-        body: { bookingId, amountPaise: Math.round(Number(amount) * 100), kind },
+        body: { bookingId: bookingId.trim(), amountPaise: toPaise(amount), kind, method, reference: reference || undefined },
       });
-      onDone();
+      await onDone();
+      notify.success("Offline payment recorded");
     } catch (e) {
-      setError(e.message);
-    } finally {
+      notify.error(e);
       setBusy(false);
     }
   }
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999 }}>
-      <div style={{ background: "#fff", borderRadius: 12, padding: 24, minWidth: 340 }}>
-        <h3 style={{ margin: 0 }}>Record Offline Payment</h3>
-        {error && <p style={{ color: "#dc2626", fontSize: 13 }}>{error}</p>}
-        <label style={{ display: "block", marginBottom: 8, marginTop: 12 }}>
-          Booking ID
-          <input value={bookingId} onChange={(e) => setBookingId(e.target.value)} placeholder="Public or internal ID" style={{ display: "block", width: "100%", padding: 8, border: "1px solid #d1d5db", borderRadius: 6, marginTop: 4 }} />
-        </label>
-        <label style={{ display: "block", marginBottom: 8 }}>
-          Amount (₹)
-          <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} style={{ display: "block", width: "100%", padding: 8, border: "1px solid #d1d5db", borderRadius: 6, marginTop: 4 }} />
-        </label>
-        <label style={{ display: "block", marginBottom: 8 }}>
-          Kind
-          <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ display: "block", width: "100%", padding: 8, border: "1px solid #d1d5db", borderRadius: 6, marginTop: 4 }}>
-            <option value="TOKEN">Token</option>
-            <option value="BALANCE">Balance</option>
-            <option value="DEPOSIT">Deposit</option>
-            <option value="EXTRA">Extra</option>
-            <option value="PENALTY">Penalty</option>
+    <ConfirmModal open title="Record offline payment" confirmLabel="Record payment" busy={busy} disabled={!bookingId.trim() || !(Number(amount) > 0)} onConfirm={submit} onClose={onClose}>
+      <label>Booking ID<input value={bookingId} onChange={(e) => setBookingId(e.target.value)} placeholder="Booking ID starting with DD" autoFocus /></label>
+      <label>Amount (₹)<input type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+      <div className="dd-form-grid">
+        <label>
+          Type
+          <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            {["TOKEN", "BALANCE", "DEPOSIT", "EXTRA", "PENALTY"].map((k) => <option key={k} value={k}>{label(k)}</option>)}
           </select>
         </label>
-        <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-          <button onClick={submit} disabled={busy} style={{ padding: "8px 16px", background: "#16a34a", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer" }}>
-            {busy ? "Saving…" : "Record Payment"}
-          </button>
-          <button onClick={onClose} style={{ padding: "8px 16px", background: "#e2e8f0", border: "none", borderRadius: 6, cursor: "pointer" }}>
-            Cancel
-          </button>
-        </div>
+        <label>
+          Method
+          <select value={method} onChange={(e) => setMethod(e.target.value)}>
+            {PAY_METHODS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+          </select>
+        </label>
       </div>
-    </div>
+      <label>Reference (optional)<input value={reference} onChange={(e) => setReference(e.target.value)} /></label>
+    </ConfirmModal>
   );
 }
 
 function PaymentsTab() {
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
   const [refunding, setRefunding] = useState(null);
   const [showOffline, setShowOffline] = useState(false);
+  const [status, setStatus] = useState("");
+  const [q, setQ] = useState("");
 
-  const load = () =>
-    api("/v1/admin/payments").then(setRows).catch((e) => setError(e.message));
+  const load = () => api("/v1/admin/payments").then(setRows).catch((e) => { setError(e.message); setRows([]); });
+  useEffect(() => {
+    load();
+    function onMutated(event) {
+      if (!event.detail?.failed) load();
+    }
+    window.addEventListener("dd-mutated", onMutated);
+    return () => window.removeEventListener("dd-mutated", onMutated);
+  }, []);
 
-  useEffect(() => { load(); }, []);
+  const shown = useMemo(() => (rows || []).filter((p) => (!status || p.status === status) && (!q.trim() || String(p.booking?.publicId || "").toLowerCase().includes(q.trim().toLowerCase()))), [rows, status, q]);
+  const collected = (rows || []).filter((p) => p.status === "SUCCESS" || p.status === "PARTIALLY_REFUNDED").reduce((s, p) => s + p.amountPaise - (p.refunds || []).reduce((a, r) => a + r.amountPaise, 0), 0);
 
   return (
     <>
-      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>
-        <h3 style={{ margin: 0 }}>All Payments</h3>
-        <button onClick={() => setShowOffline(true)} style={{ padding: "6px 14px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 13 }}>
-          + Record Offline
-        </button>
+      <div className="dd-facts" style={{ marginBottom: 16 }}>
+        <div><span>Net collected</span><b className="ok-text">{INR(collected)}</b></div>
+        <div><span>Payments</span><b>{(rows || []).length}</b></div>
+        <div><span>Failed</span><b className="danger-text">{(rows || []).filter((p) => p.status === "FAILED").length}</b></div>
+        <div><span>Offline</span><b>{(rows || []).filter((p) => String(p.razorpayOrderId || "").startsWith("offline_")).length}</b></div>
       </div>
-      {error && <p style={{ color: "#dc2626" }}>{error}</p>}
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+      <div className="row dd-toolbar">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search booking ID" style={{ maxWidth: 240 }} />
+        <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ maxWidth: 180 }} aria-label="Filter by status">
+          <option value="">All statuses</option>
+          {["SUCCESS", "CREATED", "PENDING", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED"].map((s) => <option key={s} value={s}>{label(s)}</option>)}
+        </select>
+        <button type="button" style={{ marginLeft: "auto" }} onClick={() => setShowOffline(true)}>+ Record offline payment</button>
+      </div>
+      {error && <p className="err">{error}</p>}
+      <table>
         <thead>
-          <tr style={{ borderBottom: "2px solid #e2e8f0", textAlign: "left" }}>
-            <th style={{ padding: "8px 6px" }}>Booking</th>
-            <th>Kind</th>
-            <th>Status</th>
-            <th>Amount</th>
-            <th>Refunds</th>
-            <th>Actions</th>
-          </tr>
+          <tr><th>Booking</th><th>Type</th><th>Method</th><th>Status</th><th>Amount</th><th>Refunds</th><th>Date</th><th></th></tr>
         </thead>
         <tbody>
-          {rows.map((p) => (
-            <tr key={p.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-              <td style={{ padding: "8px 6px" }}>{p.booking?.publicId}</td>
-              <td>{p.kind}</td>
-              <td>
-                <span style={{ color: STATUS_COLORS[p.status] || "#475569", fontWeight: 600, fontSize: 13 }}>
-                  {p.status}
-                </span>
-              </td>
+          {rows === null ? <Empty cols={8} text="Loading payments…" /> : !shown.length ? <Empty cols={8} text="No payments found." /> : null}
+          {shown.map((p) => (
+            <tr key={p.id}>
+              <td><BookingLink row={p} /></td>
+              <td>{label(p.kind)}</td>
+              <td>{paymentMethod(p)}</td>
+              <td><span className={`status-pill status-${p.status}`}>{label(p.status)}</span></td>
               <td>{INR(p.amountPaise)}</td>
-              <td>
-                {(p.refunds || []).length > 0
-                  ? p.refunds.map((r) => INR(r.amountPaise)).join(", ")
-                  : "—"}
-              </td>
+              <td>{(p.refunds || []).length ? p.refunds.map((r) => INR(r.amountPaise)).join(", ") : "—"}</td>
+              <td className="muted">{dateTime(p.createdAt)}</td>
               <td>
                 {(p.status === "SUCCESS" || p.status === "PARTIALLY_REFUNDED") && (
-                  <button
-                    onClick={() => setRefunding(p)}
-                    style={{ padding: "4px 10px", background: "#fef2f2", color: "#dc2626", border: "1px solid #fca5a5", borderRadius: 4, cursor: "pointer", fontSize: 12 }}
-                  >
-                    Refund
-                  </button>
+                  <button type="button" className="ghost sm danger-text" onClick={() => setRefunding(p)}>Refund</button>
                 )}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      {refunding && (
-        <RefundModal
-          payment={refunding}
-          onClose={() => setRefunding(null)}
-          onDone={() => { setRefunding(null); load(); }}
-        />
-      )}
-      {showOffline && (
-        <OfflineModal
-          onClose={() => setShowOffline(false)}
-          onDone={() => { setShowOffline(false); load(); }}
-        />
-      )}
+      {refunding && <RefundModal payment={refunding} onClose={() => setRefunding(null)} onDone={async () => { await load(); setRefunding(null); }} />}
+      {showOffline && <OfflineModal onClose={() => setShowOffline(false)} onDone={async () => { await load(); setShowOffline(false); }} />}
     </>
   );
 }
 
 function InvoicesTab() {
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState("");
   useEffect(() => {
-    api("/v1/admin/invoices").then(setRows).catch((e) => setError(e.message));
+    api("/v1/admin/invoices").then(setRows).catch((e) => { setError(e.message); setRows([]); });
   }, []);
-  async function onDownload(inv) {
-    setBusy(inv.id);
-    setError("");
-    try {
-      await downloadAdminPdf(inv);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy("");
-    }
-  }
   return (
     <>
-      <h3>Invoices</h3>
-      {error && <p style={{ color: "#dc2626" }}>{error}</p>}
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+      {error && <p className="err">{error}</p>}
+      <table>
         <thead>
-          <tr style={{ borderBottom: "2px solid #e2e8f0", textAlign: "left" }}>
-            <th style={{ padding: "8px 6px" }}>Number</th>
-            <th>Booking</th>
-            <th>Amount</th>
-            <th>GST</th>
-            <th>CGST</th>
-            <th>SGST</th>
-            <th>IGST</th>
-            <th>State</th>
-            <th></th>
-          </tr>
+          <tr><th>Number</th><th>Booking</th><th>Amount</th><th>GST</th><th>CGST</th><th>SGST</th><th>IGST</th><th>State</th><th></th></tr>
         </thead>
         <tbody>
-          {rows.map((inv) => (
-            <tr key={inv.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-              <td style={{ padding: "8px 6px" }}>{inv.number}</td>
-              <td>{inv.booking?.publicId}</td>
+          {rows === null ? <Empty cols={9} text="Loading invoices…" /> : !rows.length ? <Empty cols={9} text="No invoices yet." /> : null}
+          {(rows || []).map((inv) => (
+            <tr key={inv.id}>
+              <td>{inv.number}</td>
+              <td><BookingLink row={inv} /></td>
               <td>{INR(inv.amountPaise)}</td>
               <td>{INR(inv.gstPaise)}</td>
               <td>{INR(inv.cgstPaise || 0)}</td>
               <td>{INR(inv.sgstPaise || 0)}</td>
               <td>{INR(inv.igstPaise || 0)}</td>
-              <td style={{ fontSize: 12, color: "#64748b" }}>
-                {inv.supplierState || "—"} → {inv.customerState || "—"}
-              </td>
-              <td>
-                <button
-                  onClick={() => onDownload(inv)}
-                  disabled={busy === inv.id}
-                  style={{ padding: "4px 10px", background: "#eff6ff", color: "#1d4ed8", border: "1px solid #93c5fd", borderRadius: 4, cursor: "pointer", fontSize: 12 }}
-                >
-                  {busy === inv.id ? "…" : "PDF"}
-                </button>
-              </td>
+              <td className="muted">{inv.supplierState || "—"} → {inv.customerState || "—"}</td>
+              <td><button type="button" className="ghost sm" onClick={() => openPdf(`/v1/admin/invoices/${inv.id}/pdf`).catch(notify.error)}>View PDF</button></td>
             </tr>
           ))}
         </tbody>
@@ -310,22 +206,27 @@ function InvoicesTab() {
 }
 
 function DepositsTab() {
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(null);
-
-  const load = () =>
-    api("/v1/admin/deposits").then(setRows).catch((e) => setError(e.message));
-
-  useEffect(() => { load(); }, []);
+  const load = () => api("/v1/admin/deposits").then(setRows).catch((e) => { setError(e.message); setRows([]); });
+  useEffect(() => {
+    load();
+    function onMutated(event) {
+      if (!event.detail?.failed) load();
+    }
+    window.addEventListener("dd-mutated", onMutated);
+    return () => window.removeEventListener("dd-mutated", onMutated);
+  }, []);
 
   async function action(id, type) {
     setBusy(id);
     try {
       await api(`/v1/admin/deposits/${id}/${type}`, { method: "POST" });
-      load();
+      await load();
+      notify.success(type === "capture" ? "Deposit captured" : "Deposit released");
     } catch (e) {
-      setError(e.message);
+      notify.error(e);
     } finally {
       setBusy(null);
     }
@@ -333,44 +234,23 @@ function DepositsTab() {
 
   return (
     <>
-      <h3>Security Deposits</h3>
-      {error && <p style={{ color: "#dc2626" }}>{error}</p>}
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
-          <tr style={{ borderBottom: "2px solid #e2e8f0", textAlign: "left" }}>
-            <th style={{ padding: "8px 6px" }}>Booking</th>
-            <th>Amount</th>
-            <th>Held</th>
-            <th>Released</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
+      {error && <p className="err">{error}</p>}
+      <table>
+        <thead><tr><th>Booking</th><th>Amount</th><th>Status</th><th></th></tr></thead>
         <tbody>
-          {rows.map((d) => (
-            <tr key={d.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-              <td style={{ padding: "8px 6px" }}>{d.booking?.publicId}</td>
+          {rows === null ? <Empty cols={4} text="Loading deposits…" /> : !rows.length ? <Empty cols={4} text="No security deposits." /> : null}
+          {(rows || []).map((d) => (
+            <tr key={d.id}>
+              <td><BookingLink row={d} /></td>
               <td>{INR(d.amountPaise)}</td>
-              <td>{d.held ? "✅ Held" : "—"}</td>
-              <td>{d.released ? "✅ Released" : "—"}</td>
-              <td style={{ display: "flex", gap: 6 }}>
-                {!d.held && !d.released && (
-                  <button
-                    onClick={() => action(d.id, "capture")}
-                    disabled={busy === d.id}
-                    style={{ padding: "4px 10px", background: "#dbeafe", color: "#1d4ed8", border: "1px solid #93c5fd", borderRadius: 4, cursor: "pointer", fontSize: 12 }}
-                  >
-                    Capture
-                  </button>
-                )}
-                {d.held && !d.released && (
-                  <button
-                    onClick={() => action(d.id, "release")}
-                    disabled={busy === d.id}
-                    style={{ padding: "4px 10px", background: "#dcfce7", color: "#16a34a", border: "1px solid #86efac", borderRadius: 4, cursor: "pointer", fontSize: 12 }}
-                  >
-                    Release
-                  </button>
-                )}
+              <td>
+                <span className={`status-pill status-${d.released ? "COMPLETED" : d.held ? "AWAITING_PAYMENT" : "DRAFT"}`}>
+                  {d.released ? "Released" : d.held ? "Held" : "Not captured"}
+                </span>
+              </td>
+              <td>
+                {!d.held && !d.released && <button type="button" className="ghost sm" onClick={() => action(d.id, "capture")} disabled={busy === d.id}>Capture</button>}
+                {d.held && !d.released && <button type="button" className="sm" onClick={() => action(d.id, "release")} disabled={busy === d.id}>Release</button>}
               </td>
             </tr>
           ))}
@@ -381,74 +261,46 @@ function DepositsTab() {
 }
 
 function ReconTab() {
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const load = () =>
-    api("/v1/admin/payments/reconcile").then(setRows).catch((e) => setError(e.message));
-
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    api("/v1/admin/payments/reconcile").then(setRows).catch((e) => { setError(e.message); setRows([]); });
+  }, []);
 
   async function run() {
     setBusy(true);
-    setError("");
-    setInfo("");
     try {
       const res = await api("/v1/admin/payments/reconcile", { method: "POST" });
       setRows(res.rows || []);
-      setInfo(res.mock ? `Mock recon: ${res.count} rows` : `Live recon: ${res.count} rows`);
+      notify.success(`${res.mock ? "Test" : "Live"} reconciliation finished: ${res.count} rows`);
     } catch (e) {
-      setError(e.message);
+      notify.error(e);
     } finally {
       setBusy(false);
     }
   }
 
-  const color = {
-    MATCHED: "#16a34a",
-    OFFLINE: "#64748b",
-    MISMATCH: "#dc2626",
-    UNMATCHED_RAZORPAY: "#ea580c",
-    UNMATCHED_INTERNAL: "#ca8a04",
-    PENDING: "#94a3b8",
-  };
-
+  const tone = { MATCHED: "CONFIRMED", MISMATCH: "CANCELLED", UNMATCHED_RAZORPAY: "RETURN_PENDING", UNMATCHED_INTERNAL: "AWAITING_PAYMENT" };
   return (
     <>
-      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>
-        <h3 style={{ margin: 0 }}>Razorpay settlement recon</h3>
-        <button
-          onClick={run}
-          disabled={busy}
-          style={{ padding: "6px 14px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 13 }}
-        >
-          {busy ? "Running…" : "Run reconciliation"}
-        </button>
+      <div className="row dd-toolbar" style={{ justifyContent: "space-between" }}>
+        <span className="muted">Compare Razorpay settlements with recorded payments.</span>
+        <button type="button" onClick={run} disabled={busy}>{busy ? "Running…" : "Run reconciliation"}</button>
       </div>
-      {error && <p style={{ color: "#dc2626" }}>{error}</p>}
-      {info && <p style={{ color: "#16a34a" }}>{info}</p>}
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
-          <tr style={{ borderBottom: "2px solid #e2e8f0", textAlign: "left" }}>
-            <th style={{ padding: "8px 6px" }}>Razorpay payment</th>
-            <th>Settlement</th>
-            <th>Amount</th>
-            <th>Fee</th>
-            <th>Status</th>
-            <th>Notes</th>
-          </tr>
-        </thead>
+      {error && <p className="err">{error}</p>}
+      <table>
+        <thead><tr><th>Razorpay payment</th><th>Settlement</th><th>Amount</th><th>Fee</th><th>Status</th><th>Notes</th></tr></thead>
         <tbody>
-          {rows.map((r) => (
-            <tr key={r.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-              <td style={{ padding: "8px 6px", fontSize: 12 }}>{r.razorpayPaymentId}</td>
-              <td style={{ fontSize: 12 }}>{r.razorpaySettlementId || "—"}</td>
+          {rows === null ? <Empty cols={6} text="Loading…" /> : !rows.length ? <Empty cols={6} text="No reconciliation data yet." /> : null}
+          {(rows || []).map((r) => (
+            <tr key={r.id}>
+              <td className="muted">{r.razorpayPaymentId}</td>
+              <td className="muted">{r.razorpaySettlementId || "—"}</td>
               <td>{INR(r.amountPaise)}</td>
               <td>{INR(r.feePaise || 0)}</td>
-              <td style={{ color: color[r.status] || "#475569", fontWeight: 600, fontSize: 13 }}>{r.status}</td>
-              <td style={{ fontSize: 12, color: "#64748b" }}>{r.notes || "—"}</td>
+              <td><span className={`status-pill status-${tone[r.status] || "DRAFT"}`}>{label(r.status)}</span></td>
+              <td className="muted">{r.notes || "—"}</td>
             </tr>
           ))}
         </tbody>
@@ -459,17 +311,20 @@ function ReconTab() {
 
 const TABS = ["payments", "invoices", "deposits", "recon"];
 
-export default function PaymentsPage() {
+function PaymentsInner() {
   const params = useSearchParams();
   const requested = String(params.get("tab") || "payments").toLowerCase();
-  const initial = TABS.includes(requested) ? requested : "payments";
-  const [tab, setTab] = useState(initial);
-
+  const [tab, setTab] = useState(TABS.includes(requested) ? requested : "payments");
   return (
     <div>
-      <h2>Payments, Invoices & Deposits</h2>
+      <div className="page-head">
+        <div>
+          <h2>Payments</h2>
+          <p className="muted">Collections, invoices, deposits and reconciliation.</p>
+        </div>
+      </div>
       <Tabs active={tab} onChange={setTab} />
-      <div className="card">
+      <div className="card dd-table-wrap">
         {tab === "payments" && <PaymentsTab />}
         {tab === "invoices" && <InvoicesTab />}
         {tab === "deposits" && <DepositsTab />}
@@ -477,4 +332,8 @@ export default function PaymentsPage() {
       </div>
     </div>
   );
+}
+
+export default function PaymentsPage() {
+  return <Suspense fallback={<p className="muted">Loading…</p>}><PaymentsInner /></Suspense>;
 }

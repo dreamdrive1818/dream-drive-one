@@ -335,7 +335,7 @@ export default function CmsPage() {
               <button type="submit" disabled={settingsSaving}>
                 {settingsSaving ? "Saving…" : "Save sign-in settings"}
               </button>
-              {settingsMsg && <span style={{ color: "green" }}>{settingsMsg}</span>}
+              {settingsMsg && <span className="ok">{settingsMsg}</span>}
             </div>
           </form>
         </div>
@@ -345,7 +345,7 @@ export default function CmsPage() {
         <div className="stack">
           <form className="card" onSubmit={saveSettings}>
             <h3>Site Contact Information</h3>
-            <p style={{ color: "#888", fontSize: 13 }}>
+            <p className="muted">
               These values are served via <code>GET /v1/public/config</code> and used across the website and emails.
               Changes take effect immediately — no redeploy needed.
             </p>
@@ -371,7 +371,7 @@ export default function CmsPage() {
               <button type="submit" disabled={settingsSaving}>
                 {settingsSaving ? "Saving…" : "Save settings"}
               </button>
-              {settingsMsg && <span style={{ color: "green" }}>{settingsMsg}</span>}
+              {settingsMsg && <span className="ok">{settingsMsg}</span>}
             </div>
           </form>
         </div>
@@ -406,7 +406,7 @@ export default function CmsPage() {
             </label>
             <div className="row" style={{ alignItems: "center", gap: 12 }}>
               <button type="submit" disabled={termsSaving}>{termsSaving ? "Saving…" : "Save terms"}</button>
-              {termsMsg && <span style={{ color: "green" }}>{termsMsg}</span>}
+              {termsMsg && <span className="ok">{termsMsg}</span>}
             </div>
           </form>
         </div>

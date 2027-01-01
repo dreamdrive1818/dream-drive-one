@@ -256,6 +256,61 @@
   margin-top: 0.35rem;
 }
 
+.car-detail-doorstep {
+  margin: 1rem 0 1.2rem;
+  padding: 1.1rem 1.15rem;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid rgba(14, 124, 134, 0.18);
+  display: grid;
+  gap: 0.75rem;
+}
+.car-detail-doorstep h3 {
+  margin: 0;
+  font-size: 1.45rem;
+  color: var(--text-dark, #0c1d2c);
+}
+.car-detail-doorstep > p {
+  margin: 0;
+  font-size: 1.25rem;
+  color: var(--text-medium, #666);
+}
+.car-detail-doorstep-option {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid rgba(11, 45, 74, 0.12);
+  cursor: pointer;
+}
+.car-detail-doorstep-option.is-on {
+  border-color: rgba(14, 124, 134, 0.45);
+  background: rgba(14, 124, 134, 0.06);
+}
+.car-detail-doorstep-option input {
+  width: auto;
+}
+.car-detail-doorstep-option span {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  font-size: 1.3rem;
+}
+.car-detail-doorstep-option small {
+  color: var(--winter-ice, #3d6f9c);
+  font-weight: 700;
+}
+.car-detail-doorstep-address {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 1.25rem;
+}
+.car-detail-doorstep-address input {
+  width: 100%;
+}
+
 .car-detail-estimate {
   margin: 1rem 0 1.2rem;
   padding: 1.1rem 1.15rem;
@@ -371,6 +426,32 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+.car-detail-duration {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.2rem 0 0.8rem;
+}
+
+.car-detail-duration button {
+  min-height: 3.4rem;
+  padding: 0.45rem 1rem;
+  border-radius: 999px;
+  border: 1px solid rgba(14, 124, 134, 0.28);
+  background: #fff;
+  color: #0e7c86;
+  font: inherit;
+  font-size: 1.25rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.car-detail-duration button.is-on,
+.car-detail-duration button:hover:not(:disabled) {
+  background: #0e7c86;
+  color: #fff;
 }
 
 .car-detail-dates {

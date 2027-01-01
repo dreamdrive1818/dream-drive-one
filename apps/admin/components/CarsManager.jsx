@@ -17,6 +17,10 @@ const EMPTY = {
   displayOrder: 999,
   imageUrl: "",
   tokenRupees: 500,
+  doorstepPickup: true,
+  doorstepDrop: true,
+  pickupRupees: 0,
+  dropRupees: 0,
 };
 
 const RENTAL_TYPES = [
@@ -67,6 +71,10 @@ export default function CarsManager({ hideTitle = false }) {
       displayOrder: row.displayOrder ?? 999,
       imageUrl: "",
       tokenRupees: Math.round((row.tokenPaise ?? 50000) / 100),
+      doorstepPickup: row.doorstepPickup !== false,
+      doorstepDrop: row.doorstepDrop !== false,
+      pickupRupees: Math.round((row.pickupPaise ?? 0) / 100),
+      dropRupees: Math.round((row.dropPaise ?? 0) / 100),
     });
     setImages((row.images || []).map((img) => img.url));
     setPrice((p) => ({ ...p, carModelId: row.id }));
@@ -80,6 +88,10 @@ export default function CarsManager({ hideTitle = false }) {
       seats: Number(form.seats),
       displayOrder: Number(form.displayOrder),
       tokenPaise: Math.round(Number(form.tokenRupees) * 100),
+      doorstepPickup: Boolean(form.doorstepPickup),
+      doorstepDrop: Boolean(form.doorstepDrop),
+      pickupPaise: Math.round(Number(form.pickupRupees || 0) * 100),
+      dropPaise: Math.round(Number(form.dropRupees || 0) * 100),
       images: images.map((url) => ({ url })),
     };
     try {
@@ -178,6 +190,23 @@ export default function CarsManager({ hideTitle = false }) {
           </label>
         </div>
         <p className="muted">Customers pay this token online. The rest of the rental is collected before handover. Default is ₹500.</p>
+        <div className="row">
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input type="checkbox" checked={Boolean(form.doorstepPickup)} onChange={(e) => setForm({ ...form, doorstepPickup: e.target.checked })} style={{ width: "auto" }} />
+            Offer doorstep pickup
+          </label>
+          <label>Pickup price (₹)
+            <input type="number" min="0" step="1" value={form.pickupRupees} onChange={(e) => setForm({ ...form, pickupRupees: e.target.value })} disabled={!form.doorstepPickup} />
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input type="checkbox" checked={Boolean(form.doorstepDrop)} onChange={(e) => setForm({ ...form, doorstepDrop: e.target.checked })} style={{ width: "auto" }} />
+            Offer doorstep drop
+          </label>
+          <label>Drop price (₹)
+            <input type="number" min="0" step="1" value={form.dropRupees} onChange={(e) => setForm({ ...form, dropRupees: e.target.value })} disabled={!form.doorstepDrop} />
+          </label>
+        </div>
+        <p className="muted">These pickup and drop amounts are added to the booking total when the customer or staff selects them.</p>
         <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <input type="checkbox" checked={form.published} onChange={(e) => setForm({ ...form, published: e.target.checked })} style={{ width: "auto" }} />
           Published
@@ -296,6 +325,7 @@ export default function CarsManager({ hideTitle = false }) {
               <th>Name</th>
               <th>City</th>
               <th>Token</th>
+              <th>Pickup / drop</th>
               <th>Published</th>
               <th>Featured</th>
               <th>Vehicles</th>
@@ -308,6 +338,11 @@ export default function CarsManager({ hideTitle = false }) {
                 <td>{c.name}</td>
                 <td>{c.city?.name}</td>
                 <td>₹{Math.round((c.tokenPaise ?? 50000) / 100).toLocaleString("en-IN")}</td>
+                <td>
+                  {c.doorstepPickup === false && c.doorstepDrop === false
+                    ? "Branch only"
+                    : `${c.doorstepPickup === false ? "No pickup" : `Pickup ₹${Math.round((c.pickupPaise ?? 0) / 100)}`} · ${c.doorstepDrop === false ? "No drop" : `Drop ₹${Math.round((c.dropPaise ?? 0) / 100)}`}`}
+                </td>
                 <td>
                   <button type="button" className="ghost" onClick={() => toggle(c, "published")}>
                     {c.published ? "yes" : "no"}

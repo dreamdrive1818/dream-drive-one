@@ -498,6 +498,16 @@ export default function Checkout() {
                       Trip dates will appear here when this quote includes them.
                     </p>
                   ) : null}
+                  {quote.payload?.doorstepPickup || quote.payload?.doorstepDrop ? (
+                    <div className="checkout-doorstep">
+                      {quote.payload?.doorstepPickup ? (
+                        <p>Doorstep pickup{quote.payload.pickupAddress ? `: ${quote.payload.pickupAddress}` : ""}{quote.payload.pickupFeePaise ? ` · ${formatInr(quote.payload.pickupFeePaise)}` : ""}</p>
+                      ) : null}
+                      {quote.payload?.doorstepDrop ? (
+                        <p>Doorstep drop{quote.payload.dropAddress ? `: ${quote.payload.dropAddress}` : ""}{quote.payload.dropFeePaise ? ` · ${formatInr(quote.payload.dropFeePaise)}` : ""}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </section>

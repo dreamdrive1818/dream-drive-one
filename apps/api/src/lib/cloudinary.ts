@@ -25,6 +25,8 @@ const FOLDER_ALIASES: Record<string, string> = {
   media: "dreamdrive/media",
   testimonials: "dreamdrive/testimonials",
   tickets: "dreamdrive/tickets",
+  inspections: "dreamdrive/fleet",
+  drivers: "dreamdrive/fleet",
 };
 
 export function uploadRoot() {

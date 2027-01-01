@@ -146,6 +146,12 @@ export class PartnerController {
     return this.partners.tripComplete(body.bookingId);
   }
 
+  @Post("internal/ledger/refund-sync")
+  refundSync(@Req() req: Request, @Body() body: { bookingId: string }) {
+    assertInternal(req);
+    return this.partners.syncRefundLedger(body.bookingId);
+  }
+
   @Post("internal/settlements/generate-weekly")
   weekly(@Req() req: Request) {
     assertInternal(req);

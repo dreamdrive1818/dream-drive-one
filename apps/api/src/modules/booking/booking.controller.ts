@@ -13,7 +13,7 @@ import {
 } from "@nestjs/common";
 import type { Request } from "express";
 import { BookingStatus, RentalType, TripDirection } from "@prisma/client";
-import { BookingEngine } from "./booking.service";
+import { BookingEngine, type AdminCreateInput, type CustomerEssentials } from "./booking.service";
 import { assertInternal, currentUser, isStaff, requireRoles, requireStaff } from "../../lib/auth";
 import { bookingInScope } from "../../lib/vehicle-rules";
 
@@ -40,6 +40,10 @@ export class BookingController {
       waitMinutes?: number;
       estimatedKm?: number;
       tripDirection?: TripDirection;
+      doorstepPickup?: boolean;
+      doorstepDrop?: boolean;
+      pickupAddress?: string;
+      dropAddress?: string;
     }
   ) {
     const user = currentUser(req);
@@ -148,34 +152,34 @@ export class BookingController {
     return this.bookings.listAdmin(user, { status, q, from, to, onDate, page, pageSize });
   }
 
-  @Post("v1/admin/bookings")
-  adminCreate(
-    @Req() req: Request,
-    @Body()
-    body: {
-      userId?: string;
-      customerEmail?: string;
-      customerName?: string;
-      carModelId: string;
-      rentalType: RentalType;
-      startsAt: string;
-      endsAt: string;
-      pickupBranchId?: string;
-      dropBranchId?: string;
-      offerCode?: string;
-      extras?: { label: string; amountPaise: number }[];
-      notes?: string;
-      flightNumber?: string;
-      packageId?: string;
-      terminalId?: string;
-      waitMinutes?: number;
-      estimatedKm?: number;
-      tripDirection?: TripDirection;
-      comped?: boolean;
-    }
-  ) {
+  @Get("v1/admin/bookings/options")
+  adminOptions(@Req() req: Request) {
+    const user = requireRoles(req, "SALES", "SUPPORT", "CITY_MANAGER", "SUPER_ADMIN");
+    return this.bookings.adminOptions(user);
+  }
+
+  @Post("v1/admin/bookings/preview")
+  adminPreview(@Req() req: Request, @Body() body: AdminCreateInput) {
     requireRoles(req, "SALES", "SUPPORT", "CITY_MANAGER", "SUPER_ADMIN");
-    return this.bookings.adminCreate(body);
+    return this.bookings.adminPreview(body);
+  }
+
+  @Post("v1/admin/bookings")
+  adminCreate(@Req() req: Request, @Body() body: AdminCreateInput) {
+    const actor = requireRoles(req, "SALES", "SUPPORT", "CITY_MANAGER", "SUPER_ADMIN");
+    return this.bookings.adminCreate(body, actor.id);
+  }
+
+  @Post("v1/admin/bookings/:id/essentials")
+  adminEssentials(@Req() req: Request, @Param("id") id: string, @Body() body: CustomerEssentials) {
+    const actor = requireRoles(req, "SALES", "SUPPORT", "CITY_MANAGER", "SUPER_ADMIN");
+    return this.bookings.adminEssentials(id, body ?? {}, actor.id);
+  }
+
+  @Post("v1/admin/bookings/:id/online-invite")
+  onlineInvite(@Req() req: Request, @Param("id") id: string) {
+    requireRoles(req, "SALES", "SUPPORT", "CITY_MANAGER", "SUPER_ADMIN");
+    return this.bookings.sendOnlineInvite(id);
   }
 
   @Patch("v1/admin/bookings/:id")
@@ -184,8 +188,8 @@ export class BookingController {
     @Param("id") id: string,
     @Body() body: Record<string, unknown>
   ) {
-    requireRoles(req, "SALES", "SUPPORT", "CITY_MANAGER", "SUPER_ADMIN");
-    return this.bookings.adminPatch(id, body);
+    const actor = requireRoles(req, "SALES", "SUPPORT", "CITY_MANAGER", "SUPER_ADMIN");
+    return this.bookings.adminPatch(id, body, actor.id);
   }
 
   @Post("v1/admin/bookings/:id/status")
@@ -194,8 +198,8 @@ export class BookingController {
     @Param("id") id: string,
     @Body() body: { status: BookingStatus; reason?: string; comped?: boolean }
   ) {
-    requireRoles(req, "SALES", "FLEET_OPS", "CITY_MANAGER", "SUPER_ADMIN");
-    return this.bookings.adminStatus(id, body.status, body.reason, body.comped);
+    const actor = requireRoles(req, "SALES", "FLEET_OPS", "CITY_MANAGER", "SUPER_ADMIN");
+    return this.bookings.adminStatus(id, body.status, body.reason, body.comped, actor.id);
   }
 
   @Post("v1/admin/bookings/:id/assign-vehicle")

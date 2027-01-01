@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { api, getOpsBranch, getOpsCity, peekApi, setOpsScope } from "../lib/api";
 import { NAV, canSee, roleLabel } from "../lib/rbac";
 import { DASH_ICONS, Icon, NAV_ICONS } from "../components/icons";
+import { NavBadge, useAlerts } from "../components/Alerts";
+import { label as statusLabel, timeAgo } from "../lib/format";
 
 const CARDS = [
   ["handoversToday", "Today’s handovers", "/bookings"],
-  ["overdueReturns", "Overdue returns", "/bookings"],
+  ["overdueReturns", "Overdue returns", "/bookings?status=ONGOING"],
   ["pendingKyc", "Pending KYC", "/kyc"],
-  ["pendingSignatures", "Pending signatures", "/agreements"],
+  ["pendingSignatures", "Pending signatures", "/bookings?status=AWAITING_SIGNATURE"],
   ["failedPayments", "Failed payments", "/payments"],
   ["workshop", "Vehicles in workshop", "/maintenance"],
   ["vehiclesAvailable", "Vehicles free", "/fleet?view=vehicles"],
@@ -81,8 +83,12 @@ export default function Dashboard() {
   const [error, setError] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const range = useRef({ from: "", to: "" });
+  range.current = { from, to };
   const [cityId, setCityId] = useState("");
   const [branchId, setBranchId] = useState("");
+  const { data: alerts } = useAlerts();
+  const todo = (alerts?.items || []).filter((i) => i.tone !== "info").sort((a, b) => (a.tone === "danger" ? -1 : 0) - (b.tone === "danger" ? -1 : 0));
 
   const canSwitchCity = Boolean(me?.canSwitchCity);
   const canSwitchBranch = Boolean(me?.canSwitchBranch);
@@ -134,6 +140,12 @@ export default function Dashboard() {
       .catch(() => undefined);
     api("/v1/admin/cities").then(setCities).catch(() => setCities([]));
     load();
+    function onMutated(event) {
+      if (event.detail?.failed) return;
+      load(range.current.from, range.current.to);
+    }
+    window.addEventListener("dd-mutated", onMutated);
+    return () => window.removeEventListener("dd-mutated", onMutated);
   }, []);
 
   function applyLocation(nextCity, nextBranch) {
@@ -167,6 +179,12 @@ export default function Dashboard() {
       <div className="dash-hello-meta">
         <span>{todayLabel()}</span>
         {role ? <span className="chip">{roleLabel(role)}</span> : null}
+        {canSee(me?.roles || [], ["SALES", "SUPPORT", "CITY_MANAGER"]) && me ? (
+          <div className="row" style={{ marginTop: 8 }}>
+            <Link href="/bookings?new=offline" className="btn ghost">+ Offline booking</Link>
+            <Link href="/bookings?new=online" className="btn">+ New booking</Link>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -191,6 +209,7 @@ export default function Dashboard() {
                 <strong>{label}</strong>
                 <span>{blurb}</span>
               </span>
+              <NavBadge href={href} />
             </Link>
           ))}
         </div>
@@ -273,8 +292,6 @@ export default function Dashboard() {
         </button>
       </form>
 
-      {quickActionsBlock}
-
       <div className="grid">
         {CARDS.map(([key, label, href]) => (
           <Link key={key} href={href} className="card card-metric">
@@ -297,32 +314,50 @@ export default function Dashboard() {
           <strong>₹{((data.revenuePaise || 0) / 100).toLocaleString("en-IN")}</strong>
         </div>
       </div>
-      <div className="card" style={{ marginTop: 16 }}>
-        <h3>By status</h3>
-        <table>
-          <thead>
-            <tr>
-              <th>Status</th>
-              <th>Count</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(data.byStatus || []).map((row) => (
-              <tr key={row.status}>
-                <td>{row.status}</td>
-                <td>{row._count}</td>
-              </tr>
-            ))}
-            {!(data.byStatus || []).length && (
-              <tr>
-                <td colSpan={2} className="muted">
-                  No bookings in this location.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+      <div className="dash-split">
+        <div className="card">
+          <h3>Needs attention</h3>
+          {todo.length ? (
+            <div className="dd-list">
+              {todo.slice(0, 8).map((item) => (
+                <Link key={item.key} href={item.href} className="dd-list-row">
+                  <span className={`dd-dot is-${item.tone}`} />
+                  <span style={{ flex: 1 }}>{item.label}</span>
+                  <span className="muted">Open →</span>
+                </Link>
+              ))}
+            </div>
+          ) : <p className="muted">Nothing urgent right now.</p>}
+        </div>
+        <div className="card">
+          <h3>Recent booking activity</h3>
+          {(alerts?.activity || []).length ? (
+            <div className="dd-list">
+              {alerts.activity.slice(0, 8).map((row) => (
+                <Link key={row.id} href={row.href} className="dd-list-row">
+                  <span style={{ flex: 1 }}><b>{row.publicId}</b> <span className="muted">{row.customer}</span></span>
+                  <span className={`status-pill status-${row.to}`}>{statusLabel(row.to)}</span>
+                  <span className="muted">{timeAgo(row.at)}</span>
+                </Link>
+              ))}
+            </div>
+          ) : <p className="muted">No activity in the last two days.</p>}
+        </div>
       </div>
+      <div className="card" style={{ marginTop: 16, marginBottom: 16 }}>
+        <h3>Bookings by status</h3>
+        {(data.byStatus || []).length ? (
+          <div className="dash-status">
+            {[...data.byStatus].sort((a, b) => b._count - a._count).map((row) => (
+              <Link key={row.status} href={`/bookings?status=${row.status}`} className="dash-status-item">
+                <span className={`status-pill status-${row.status}`}>{statusLabel(row.status)}</span>
+                <b>{row._count}</b>
+              </Link>
+            ))}
+          </div>
+        ) : <p className="muted">No bookings in this location.</p>}
+      </div>
+      {quickActionsBlock}
     </div>
   );
 }

@@ -28,6 +28,8 @@ import {
   isoDate,
   defaultSearchDates,
   localDateYmd,
+  addHoursIso,
+  tripHourCount,
   setIsoHour,
   buildApiSearchParams,
   carDetailPath,
@@ -68,6 +70,10 @@ export default function CarDetail() {
   const [availabilityError, setAvailabilityError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [quoteError, setQuoteError] = useState("");
+  const [doorstepPickup, setDoorstepPickup] = useState(false);
+  const [doorstepDrop, setDoorstepDrop] = useState(false);
+  const [pickupAddress, setPickupAddress] = useState("");
+  const [dropAddress, setDropAddress] = useState("");
   const [month, setMonth] = useState(() => {
     const from = searchParams.get("from");
     const parsed = from ? new Date(from) : null;
@@ -124,9 +130,15 @@ export default function CarDetail() {
       pricingRule,
       context.from,
       context.to,
-      context.rentalType
+      context.rentalType,
+      {
+        pickup: doorstepPickup && car?.doorstepPickup !== false,
+        drop: doorstepDrop && car?.doorstepDrop !== false,
+        pickupPaise: car?.pickupPaise,
+        dropPaise: car?.dropPaise,
+      }
     );
-  }, [pricingRule, context.from, context.to, context.rentalType]);
+  }, [pricingRule, context.from, context.to, context.rentalType, doorstepPickup, doorstepDrop, car]);
 
   const under12Rate = useMemo(() => {
     if (!pricingRule) return null;
@@ -187,7 +199,7 @@ export default function CarDetail() {
     setReviews(null);
     setActiveImage(0);
 
-    api(`/v1/public/cars/${slug}`)
+    api(`/v1/public/cars/${slug}`, { cache: false })
       .then((data) => {
         if (!cancelled) setCar(data);
         if (data?.id || data?.slug) {
@@ -472,6 +484,14 @@ export default function CarDetail() {
       setQuoteError("Pick a drop branch in a different city for one-way.");
       return;
     }
+    if (doorstepPickup && pickupAddress.trim().length < 5) {
+      setQuoteError("Enter the doorstep pickup address.");
+      return;
+    }
+    if (doorstepDrop && dropAddress.trim().length < 5) {
+      setQuoteError("Enter the doorstep drop address.");
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -505,6 +525,10 @@ export default function CarDetail() {
           flightNumber: context.flightNumber || undefined,
           waitMinutes: context.waitMinutes ? Number(context.waitMinutes) : undefined,
           estimatedKm: context.estimatedKm ? Number(context.estimatedKm) : undefined,
+          doorstepPickup,
+          doorstepDrop,
+          pickupAddress: doorstepPickup ? pickupAddress.trim() : undefined,
+          dropAddress: doorstepDrop ? dropAddress.trim() : undefined,
         },
       });
 
@@ -785,6 +809,20 @@ export default function CarDetail() {
                 </p>
               )}
 
+              <div className="car-detail-duration" role="group" aria-label="Trip length">
+                {[12, 24].map((hours) => (
+                  <button
+                    key={hours}
+                    type="button"
+                    className={tripHourCount(context.from, context.to) === hours ? "is-on" : ""}
+                    disabled={submitting || !context.from}
+                    onClick={() => updateContext({ to: addHoursIso(context.from, hours) })}
+                  >
+                    {hours} hours
+                  </button>
+                ))}
+              </div>
+
               <div className="car-detail-dates" aria-label="Selected trip dates and times">
                 <div className="car-detail-date-card">
                   <button
@@ -973,6 +1011,59 @@ export default function CarDetail() {
                 )}
               </div>
 
+              {(car?.doorstepPickup !== false || car?.doorstepDrop !== false) && (
+                <div className="car-detail-doorstep">
+                  <h3>Pickup and drop</h3>
+                  <p>Choose branch collection, or doorstep service. The doorstep amount is added to the trip total.</p>
+                  {car?.doorstepPickup !== false ? (
+                    <label className={`car-detail-doorstep-option${doorstepPickup ? " is-on" : ""}`}>
+                      <input
+                        type="checkbox"
+                        checked={doorstepPickup}
+                        onChange={(e) => setDoorstepPickup(e.target.checked)}
+                      />
+                      <span>
+                        <b>Doorstep pickup</b>
+                        <small>{car?.pickupPaise ? `+ ${formatInr(car.pickupPaise)}` : "Free"}</small>
+                      </span>
+                    </label>
+                  ) : null}
+                  {doorstepPickup ? (
+                    <label className="car-detail-doorstep-address">
+                      Pickup address
+                      <input
+                        value={pickupAddress}
+                        onChange={(e) => setPickupAddress(e.target.value)}
+                        placeholder="House, street, area"
+                      />
+                    </label>
+                  ) : null}
+                  {car?.doorstepDrop !== false ? (
+                    <label className={`car-detail-doorstep-option${doorstepDrop ? " is-on" : ""}`}>
+                      <input
+                        type="checkbox"
+                        checked={doorstepDrop}
+                        onChange={(e) => setDoorstepDrop(e.target.checked)}
+                      />
+                      <span>
+                        <b>Doorstep drop</b>
+                        <small>{car?.dropPaise ? `+ ${formatInr(car.dropPaise)}` : "Free"}</small>
+                      </span>
+                    </label>
+                  ) : null}
+                  {doorstepDrop ? (
+                    <label className="car-detail-doorstep-address">
+                      Drop address
+                      <input
+                        value={dropAddress}
+                        onChange={(e) => setDropAddress(e.target.value)}
+                        placeholder="Where the car should be collected"
+                      />
+                    </label>
+                  ) : null}
+                </div>
+              )}
+
               {tripEstimate && !dateError && (
                 <div className="car-detail-estimate" aria-live="polite">
                   <h3>Your trip total</h3>
@@ -1020,6 +1111,18 @@ export default function CarDetail() {
                       <dt>Rental</dt>
                       <dd>{formatInr(tripEstimate.rentalPaise)}</dd>
                     </div>
+                    {tripEstimate.pickupFeePaise || doorstepPickup ? (
+                      <div>
+                        <dt>Doorstep pickup</dt>
+                        <dd>{tripEstimate.pickupFeePaise ? formatInr(tripEstimate.pickupFeePaise) : "Free"}</dd>
+                      </div>
+                    ) : null}
+                    {tripEstimate.dropFeePaise || doorstepDrop ? (
+                      <div>
+                        <dt>Doorstep drop</dt>
+                        <dd>{tripEstimate.dropFeePaise ? formatInr(tripEstimate.dropFeePaise) : "Free"}</dd>
+                      </div>
+                    ) : null}
                     {tripEstimate.depositPaise > 0 && (
                       <div>
                         <dt>Deposit (at pickup)</dt>

@@ -13,6 +13,9 @@ import type { Request } from "express";
 import { PaymentKind } from "@prisma/client";
 import { PaymentEngine } from "./payment.service";
 import { assertInternal, currentUser, isStaff, requireRoles } from "../../lib/auth";
+import type { BookingRefundInput } from "./payment.service";
+
+const REFUND_ROLES = ["SALES", "FLEET_OPS", "CITY_MANAGER", "BRANCH_MANAGER", "FINANCE", "SUPER_ADMIN"] as const;
 
 @Controller()
 export class PaymentController {
@@ -167,20 +170,46 @@ export class PaymentController {
   @Post("v1/admin/payments/offline")
   offline(
     @Req() req: Request,
-    @Body() body: { bookingId: string; amountPaise: number; kind?: PaymentKind }
+    @Body() body: { bookingId: string; amountPaise: number; kind?: PaymentKind; method?: string; reference?: string }
   ) {
     const actor = requireRoles(req, "FINANCE", "BRANCH_MANAGER", "SUPER_ADMIN");
     return this.payments.offline(actor.id, body);
+  }
+
+  @Get("v1/admin/bookings/:id/refund-preview")
+  refundPreview(@Req() req: Request, @Param("id") id: string) {
+    const actor = requireRoles(req, ...REFUND_ROLES);
+    return this.payments.refundPreview(id, actor);
+  }
+
+  @Post("v1/admin/bookings/:id/refund")
+  refundBooking(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body() body: BookingRefundInput
+  ) {
+    const actor = requireRoles(req, ...REFUND_ROLES);
+    return this.payments.refundBooking(actor, id, body || {});
+  }
+
+  @Post("v1/admin/bookings/:id/cancel")
+  adminCancel(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body() body: BookingRefundInput
+  ) {
+    const actor = requireRoles(req, ...REFUND_ROLES);
+    return this.payments.refundBooking(actor, id, { ...(body || {}), cancel: true, mode: body?.mode || "none" });
   }
 
   @Post("v1/admin/payments/:id/refund")
   refund(
     @Req() req: Request,
     @Param("id") id: string,
-    @Body() body: { amountPaise?: number }
+    @Body() body: { amountPaise?: number; reason?: string }
   ) {
-    requireRoles(req, "FINANCE", "SUPER_ADMIN");
-    return this.payments.refund(id, body.amountPaise);
+    const actor = requireRoles(req, ...REFUND_ROLES);
+    return this.payments.refund(id, body.amountPaise, { actorId: actor.id, reason: body.reason });
   }
 
   @Post("v1/admin/deposits/:id/capture")
@@ -213,5 +242,15 @@ export class PaymentController {
   ) {
     assertInternal(req);
     return this.payments.raisePenalty(body.bookingId, body.label, body.amountPaise);
+  }
+
+  @Post("internal/bookings/:id/policy-refund")
+  async internalPolicyRefund(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body() body: { refundPct?: number }
+  ) {
+    assertInternal(req);
+    return this.payments.policyRefund(id, Number(body?.refundPct ?? 0));
   }
 }

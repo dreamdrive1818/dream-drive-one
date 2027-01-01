@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, getToken, prefetch, seedApi, setToken } from "../../lib/api";
 import { isStaff } from "../../lib/rbac";
+import ThemeToggle from "../../components/ThemeToggle";
 
 function safeNext(raw) {
   const value = String(raw || "").trim();
@@ -69,6 +70,9 @@ function LoginForm() {
 
   return (
     <div className="login-screen">
+      <div className="login-theme">
+        <ThemeToggle />
+      </div>
       <div className="login-card">
         <div className="login-brand">
           <span className="login-mark">DD</span>

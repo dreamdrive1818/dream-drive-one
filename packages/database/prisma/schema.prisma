@@ -557,6 +557,12 @@ model CarModel {
   displayOrder  Int      @default(999)
   /// Online amount that reserves the car. Default ₹500. Balance is collected later.
   tokenPaise    Int      @default(50000)
+  /// Doorstep pickup offered for this car.
+  doorstepPickup Boolean @default(true)
+  /// Doorstep drop offered for this car.
+  doorstepDrop   Boolean @default(true)
+  pickupPaise    Int     @default(0)
+  dropPaise      Int     @default(0)
   city          City     @relation(fields: [cityId], references: [id])
   images        CarImage[]
   vehicles      Vehicle[]
@@ -697,6 +703,12 @@ model Booking {
   endsAt          DateTime
   pickupBranchId  String
   dropBranchId    String
+  doorstepPickup  Boolean @default(false)
+  doorstepDrop    Boolean @default(false)
+  pickupAddress   String?
+  dropAddress     String?
+  pickupFeePaise  Int     @default(0)
+  dropFeePaise    Int     @default(0)
   amountPaise     Int
   depositPaise    Int           @default(0)
   tokenPaise      Int           @default(50000)

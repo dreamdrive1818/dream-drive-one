@@ -1,30 +1,21 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { api, getToken } from "../../lib/api";
+import { api } from "../../lib/api";
+import { agreementLabel, dateOnly, label } from "../../lib/format";
+import { notify } from "../../lib/toast";
+import { useCan } from "../../lib/use-roles";
+import AgreementActions, { AgreementPill } from "../../components/AgreementActions";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 const FILTERS = ["ALL", "DRAFT", "SENT", "SIGNED", "WAIVED", "VOID"];
 const RENTAL_TYPES = ["", "SELF_DRIVE", "WITH_DRIVER_LOCAL", "WITH_DRIVER_INTERCITY", "AIRPORT", "OUTSTATION", "SUBSCRIPTION"];
 
-async function downloadPdf(id, signed) {
-  const path = signed ? `/v1/me/agreements/${id}/signed-pdf` : `/v1/admin/agreements/${id}/pdf`;
-  const res = await fetch(`${API}${path}`, {
-    headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : {},
-  });
-  if (!res.ok) throw new Error("Could not download PDF");
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = signed ? `agreement-signed.pdf` : `agreement.pdf`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 export default function AgreementsPage() {
+  const can = useCan();
   const [tab, setTab] = useState("agreements");
   const [rows, setRows] = useState([]);
+  const [waiting, setWaiting] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [templates, setTemplates] = useState([]);
   const [cities, setCities] = useState([]);
   const [status, setStatus] = useState("ALL");
@@ -40,15 +31,25 @@ export default function AgreementsPage() {
     active: true,
   });
 
-  function loadAgreements() {
-    const q = status === "ALL" ? "" : `?status=${status}`;
-    api(`/v1/admin/agreements${q}`)
-      .then(setRows)
-      .catch((e) => setError(e.message));
+  async function loadAgreements() {
+    try {
+      const [list, pending] = await Promise.all([
+        api("/v1/admin/agreements"),
+        api("/v1/admin/bookings?status=AWAITING_SIGNATURE&page=1&pageSize=50").catch(() => ({ items: [] })),
+      ]);
+      setRows(list);
+      const covered = new Set(list.filter((a) => a.status !== "VOID").map((a) => a.bookingId));
+      setWaiting((pending.items || []).filter((b) => !covered.has(b.id)));
+      setError("");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   function loadTemplates() {
-    api("/v1/admin/agreement-templates")
+    return api("/v1/admin/agreement-templates")
       .then(setTemplates)
       .catch((e) => setError(e.message));
   }
@@ -62,30 +63,57 @@ export default function AgreementsPage() {
   useEffect(() => {
     if (tab === "agreements") loadAgreements();
     else loadTemplates();
-  }, [tab, status]);
+  }, [tab]);
 
-  async function act(label, fn) {
-    setBusy(label);
+  useEffect(() => {
+    let timer;
+    function onMutated(event) {
+      if (event.detail?.failed || /uploads/i.test(event.detail?.path || "")) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => (tab === "agreements" ? loadAgreements() : loadTemplates()), 200);
+    }
+    window.addEventListener("dd-mutated", onMutated);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("dd-mutated", onMutated);
+    };
+  }, [tab]);
+
+  async function act(key, fn, message = "Saved") {
+    setBusy(key);
     setError("");
     try {
       await fn();
-      if (tab === "agreements") loadAgreements();
-      else loadTemplates();
+      if (tab === "agreements") await loadAgreements();
+      else await loadTemplates();
+      notify.success(message);
     } catch (e) {
-      setError(e.message);
+      notify.error(e);
     } finally {
       setBusy("");
     }
   }
 
+  const generate = (id) =>
+    act(`generate-${id}`, async () => {
+      await api("/v1/agreements/generate", { method: "POST", body: { bookingId: id } });
+      setBookingId("");
+    }, "Agreement draft created");
+
+  const shown = status === "ALL" ? rows : rows.filter((r) => r.status === status);
+
   return (
     <div>
-      <h2>Agreements</h2>
-      <p className="muted">Generate PDF, send Leegality, wet-ink waiver, void / re-issue. SUPER_ADMIN voids.</p>
+      <div className="page-head">
+        <div>
+          <h2>Agreements</h2>
+          <p className="muted">Create, send and track rental agreements. Drafts are created automatically after KYC approval.</p>
+        </div>
+      </div>
       {error && <p className="err">{error}</p>}
       <div className="tabs">
         <button className={tab === "agreements" ? "active" : ""} onClick={() => setTab("agreements")}>
-          Envelopes
+          Agreements
         </button>
         <button className={tab === "templates" ? "active" : ""} onClick={() => setTab("templates")}>
           Templates
@@ -94,101 +122,86 @@ export default function AgreementsPage() {
 
       {tab === "agreements" && (
         <>
-          <div className="card" style={{ marginBottom: 16 }}>
-            <h3>Generate from booking</h3>
-            <div className="row">
-              <input
-                placeholder="Booking id or public id"
-                value={bookingId}
-                onChange={(e) => setBookingId(e.target.value)}
-              />
-              <button
-                disabled={busy || !bookingId.trim()}
-                onClick={() =>
-                  act("generate", () =>
-                    api("/v1/agreements/generate", { method: "POST", body: { bookingId: bookingId.trim() } })
-                  )
-                }
-              >
-                Generate
-              </button>
+          {waiting.length ? (
+            <div className="card" style={{ marginBottom: 16 }}>
+              <h3>Bookings waiting for an agreement</h3>
+              <div className="dd-list">
+                {waiting.map((b) => (
+                  <div key={b.id} className="dd-list-row">
+                    <span>
+                      <Link className="dd-id" href={`/bookings/${b.id}?tab=agreement`}>{b.publicId}</Link>{" "}
+                      <span className="muted">{b.user?.profile?.fullName || b.user?.email}</span>
+                    </span>
+                    {can("SUPPORT", "SALES") ? (
+                      <button type="button" className="sm" disabled={Boolean(busy)} onClick={() => generate(b.id)}>
+                        {busy === `generate-${b.id}` ? "Creating…" : "Create agreement"}
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {can("SUPPORT", "SALES") ? (
+            <form className="card" style={{ marginBottom: 16 }} onSubmit={(e) => { e.preventDefault(); if (bookingId.trim()) generate(bookingId.trim()); }}>
+              <h3>Create agreement for a booking</h3>
+              <div className="row">
+                <input
+                  placeholder="Booking ID starting with DD"
+                  value={bookingId}
+                  onChange={(e) => setBookingId(e.target.value)}
+                  style={{ maxWidth: 320 }}
+                />
+                <button type="submit" disabled={Boolean(busy) || !bookingId.trim()}>
+                  {busy.startsWith("generate") ? "Creating…" : "Create"}
+                </button>
+              </div>
+            </form>
+          ) : null}
+          <div className="row dd-toolbar">
+            <div className="dd-seg">
+              {FILTERS.map((s) => (
+                <button key={s} type="button" className={status === s ? "is-active" : ""} onClick={() => setStatus(s)}>
+                  {s === "ALL" ? "All" : agreementLabel(s)} <span className="dd-count">{s === "ALL" ? rows.length : rows.filter((r) => r.status === s).length}</span>
+                </button>
+              ))}
             </div>
           </div>
-          <div className="row" style={{ marginBottom: 12 }}>
-            {FILTERS.map((s) => (
-              <button key={s} className={status === s ? "" : "ghost"} onClick={() => setStatus(s)}>
-                {s.replace(/_/g, " ")}
-              </button>
-            ))}
-          </div>
-          <div className="card">
+          <div className="card dd-table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Booking</th>
                   <th>Customer</th>
                   <th>Status</th>
-                  <th>Envelope</th>
-                  <th></th>
+                  <th>Created</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.length === 0 && (
+                {loading ? <tr><td colSpan={5} className="muted">Loading agreements…</td></tr> : null}
+                {!loading && shown.length === 0 && (
                   <tr>
                     <td colSpan={5} className="muted">No agreements.</td>
                   </tr>
                 )}
-                {rows.map((row) => (
+                {shown.map((row) => (
                   <tr key={row.id}>
                     <td>
-                      <Link href={`/bookings/${row.booking?.id || row.bookingId}`}>{row.booking?.publicId || row.bookingId}</Link>
+                      <Link className="dd-id" href={`/bookings/${row.booking?.id || row.bookingId}?tab=agreement`}>{row.booking?.publicId || row.bookingId}</Link>
+                      <div className="muted">{label(row.booking?.status)}</div>
                     </td>
-                    <td>{row.booking?.user?.profile?.fullName || row.booking?.user?.email || "—"}</td>
-                    <td>{row.status}</td>
-                    <td>{row.envelope?.status || "—"}</td>
-                    <td className="row">
-                      <button className="ghost" onClick={() => downloadPdf(row.id, false).catch((e) => setError(e.message))}>
-                        PDF
-                      </button>
-                      {(row.status === "SIGNED" || row.status === "WAIVED") && (
-                        <button className="ghost" onClick={() => downloadPdf(row.id, true).catch((e) => setError(e.message))}>
-                          Signed
-                        </button>
-                      )}
-                      {row.status === "DRAFT" && (
-                        <button
-                          className="ghost"
-                          disabled={busy}
-                          onClick={() => act(`send-${row.id}`, () => api(`/v1/agreements/${row.id}/send-leegality`, { method: "POST", body: {} }))}
-                        >
-                          Send eSign
-                        </button>
-                      )}
-                      {row.status !== "VOID" && row.status !== "SIGNED" && row.status !== "WAIVED" && (
-                        <button
-                          disabled={busy}
-                          onClick={() => act(`sign-${row.id}`, () => api(`/v1/admin/agreements/${row.id}/mark-signed`, { method: "POST", body: {} }))}
-                        >
-                          Mark signed
-                        </button>
-                      )}
-                      {row.status !== "VOID" && (
-                        <button
-                          className="danger"
-                          disabled={busy}
-                          onClick={() => {
-                            const reason = window.prompt("Void reason?", "Re-issue") || "";
-                            if (!reason.trim()) return;
-                            const reissue = window.confirm("Also generate a replacement agreement?");
-                            return act(`void-${row.id}`, () =>
-                              api(`/v1/admin/agreements/${row.id}/void`, { method: "POST", body: { reason, reissue } })
-                            );
-                          }}
-                        >
-                          Void
-                        </button>
-                      )}
+                    <td>
+                      {row.booking?.user?.profile?.fullName || row.booking?.user?.email || "—"}
+                      {row.envelope?.inviteEmail ? <div className="muted">Sent to {row.envelope.inviteEmail}</div> : null}
                     </td>
+                    <td>
+                      <AgreementPill status={row.status} />
+                      {row.signedBy ? <div className="muted">by {row.signedBy}</div> : null}
+                      {row.voidReason ? <div className="muted">{row.voidReason}</div> : null}
+                    </td>
+                    <td className="muted">{dateOnly(row.createdAt)}</td>
+                    <td><AgreementActions agreement={row} onChanged={loadAgreements} compact /></td>
                   </tr>
                 ))}
               </tbody>
@@ -221,7 +234,7 @@ export default function AgreementsPage() {
               <select value={form.rentalType} onChange={(e) => setForm({ ...form, rentalType: e.target.value })}>
                 {RENTAL_TYPES.map((t) => (
                   <option key={t || "all"} value={t}>
-                    {t || "All products"}
+                    {t ? label(t) : "All products"}
                   </option>
                 ))}
               </select>
@@ -236,7 +249,7 @@ export default function AgreementsPage() {
             </label>
             <div className="row">
               <button
-                disabled={busy || !form.name || !form.html}
+                disabled={Boolean(busy) || !form.name || !form.html}
                 onClick={() =>
                   act("save", async () => {
                     const body = {
@@ -268,7 +281,7 @@ export default function AgreementsPage() {
               <div key={t.id} style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
                 <strong>{t.name}</strong>
                 <p className="muted">
-                  {t.city?.name || "All cities"} · {t.rentalType || "All products"} · {t.active ? "active" : "inactive"}
+                  {t.city?.name || "All cities"} · {t.rentalType ? label(t.rentalType) : "All products"} · {t.active ? "active" : "inactive"}
                 </p>
                 <div className="row">
                   <button className="ghost" onClick={() => setForm({

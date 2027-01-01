@@ -1,9 +1,13 @@
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
+  forwardRef,
 } from "@nestjs/common";
+import { PaymentEngine } from "../payment/payment.service";
 import { createHash, randomInt, timingSafeEqual } from "crypto";
 import {
   BookingStatus,
@@ -12,14 +16,16 @@ import {
   TripDirection,
 } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
-import { bookingsCacheKey, invalidateUserBookings, remember } from "../../lib/cache";
+import { bookingsCacheKey, invalidateUserBookings, invalidateUserProfile, remember } from "../../lib/cache";
 import { addMinutes, daysBetween, hoursBetween, hourInIst, isNightHour, nightsBetween, internalFetch, serviceUrls } from "../../lib/http";
 import type { AuthUser } from "../../lib/auth";
 import { freezeBookingCommission } from "../../lib/commission";
-import { assertPartnerContractActive, bookingScopeWhere, dlCovers, insuranceCovers } from "../../lib/vehicle-rules";
+import { assertPartnerContractActive, bookingScopeWhere, vehicleScopeWhere, dlCovers, insuranceCovers } from "../../lib/vehicle-rules";
 import { DEFAULT_TOKEN_PAISE } from "../../lib/token";
 
 const HOLD_MINUTES = Number(process.env.HOLD_MINUTES ?? 15);
+const STAFF_HOLD_HOURS = Number(process.env.STAFF_HOLD_HOURS ?? 48);
+const STAFF_CREATED = "staff booking";
 const QUOTE_TTL_MINUTES = Number(process.env.QUOTE_TTL_MINUTES ?? 20);
 const NO_SHOW_GRACE_HOURS = Number(process.env.NO_SHOW_GRACE_HOURS ?? 2);
 const MIN_OFFER_FLOOR_PAISE = 100;
@@ -109,6 +115,12 @@ type QuotePayload = {
   waitMinutes?: number;
   estimatedKm?: number;
   tripDirection?: TripDirection;
+  doorstepPickup?: boolean;
+  doorstepDrop?: boolean;
+  pickupAddress?: string;
+  dropAddress?: string;
+  pickupFeePaise?: number;
+  dropFeePaise?: number;
   grossPaise: number;
   oneWayPaise?: number;
   waitPaise?: number;
@@ -119,8 +131,58 @@ type QuotePayload = {
 
 type ExtraInput = { label?: string; amountPaise?: number };
 
+export type CustomerEssentials = {
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  dateOfBirth?: string;
+  termsAccepted?: boolean;
+  address?: { line1?: string; line2?: string; city?: string; state?: string; zip?: string };
+};
+
+export type AdminCreateInput = {
+  userId?: string;
+  customerEmail?: string;
+  customerName?: string;
+  customerPhone?: string;
+  dateOfBirth?: string;
+  termsAccepted?: boolean;
+  address?: CustomerEssentials["address"];
+  carModelId: string;
+  vehicleId?: string;
+  rentalType: RentalType;
+  startsAt: string;
+  endsAt: string;
+  pickupBranchId?: string;
+  dropBranchId?: string;
+  offerCode?: string;
+  extras?: ExtraInput[];
+  notes?: string;
+  flightNumber?: string;
+  packageId?: string;
+  terminalId?: string;
+  waitMinutes?: number;
+  estimatedKm?: number;
+  tripDirection?: TripDirection;
+  doorstepPickup?: boolean;
+  doorstepDrop?: boolean;
+  pickupAddress?: string;
+  dropAddress?: string;
+  comped?: boolean;
+  offline?: boolean;
+  amountPaise?: number;
+  depositPaise?: number;
+  tokenPaise?: number;
+};
+
 @Injectable()
 export class BookingEngine {
+  constructor(
+    @Optional()
+    @Inject(forwardRef(() => PaymentEngine))
+    private readonly payments?: PaymentEngine
+  ) {}
+
   async quote(input: {
     userId?: string;
     carModelId: string;
@@ -137,8 +199,12 @@ export class BookingEngine {
     waitMinutes?: number;
     estimatedKm?: number;
     tripDirection?: TripDirection;
+    doorstepPickup?: boolean;
+    doorstepDrop?: boolean;
+    pickupAddress?: string;
+    dropAddress?: string;
   }) {
-    const priced = await this.priceWindow(input);
+    const priced = await this.priceWindow({ ...input, allowPast: false });
     const quote = await prisma.quote.create({
       data: {
         userId: input.userId,
@@ -203,7 +269,7 @@ export class BookingEngine {
     return this.hydrateQuote(updated);
   }
 
-  async createBooking(userId: string, quoteId: string) {
+  async createBooking(userId: string, quoteId: string, opts: { staff?: boolean; vehicleId?: string } = {}) {
     const quote = await prisma.quote.findUnique({ where: { id: quoteId } });
     if (!quote || quote.expiresAt < new Date()) {
       throw new BadRequestException("Quote expired");
@@ -238,6 +304,12 @@ export class BookingEngine {
         endsAt: quote.endsAt,
         pickupBranchId: payload.pickupBranchId,
         dropBranchId: payload.dropBranchId || payload.pickupBranchId,
+        doorstepPickup: Boolean(payload.doorstepPickup),
+        doorstepDrop: Boolean(payload.doorstepDrop),
+        pickupAddress: payload.pickupAddress || null,
+        dropAddress: payload.dropAddress || null,
+        pickupFeePaise: payload.pickupFeePaise || 0,
+        dropFeePaise: payload.dropFeePaise || 0,
         amountPaise: quote.amountPaise,
         depositPaise: quote.depositPaise,
         tokenPaise: quote.tokenPaise > 0 ? quote.tokenPaise : DEFAULT_TOKEN_PAISE,
@@ -251,7 +323,7 @@ export class BookingEngine {
           ? { create: payload.extras.map((e) => ({ label: e.label, amountPaise: e.amountPaise })) }
           : undefined,
         history: {
-          create: { to: "HOLD", reason: "quote confirmed" },
+          create: { to: "HOLD", reason: opts.staff ? STAFF_CREATED : "quote confirmed" },
         },
       },
     });
@@ -264,6 +336,7 @@ export class BookingEngine {
           method: "POST",
           body: JSON.stringify({
             carModelId: quote.carModelId,
+            vehicleId: opts.vehicleId || undefined,
             startsAt: quote.startsAt.toISOString(),
             endsAt: quote.endsAt.toISOString(),
             bookingId: booking.id,
@@ -356,6 +429,10 @@ export class BookingEngine {
           seats: true,
           fuel: true,
           transmission: true,
+          doorstepPickup: true,
+          doorstepDrop: true,
+          pickupPaise: true,
+          dropPaise: true,
           images: { select: { url: true }, take: 1, orderBy: { sortOrder: "asc" } },
         },
       }));
@@ -393,6 +470,10 @@ export class BookingEngine {
     );
   }
 
+  previewCancelPolicy(rentalType: RentalType, startsAt: Date) {
+    return this.cancelPolicy(rentalType, startsAt);
+  }
+
   async cancel(userId: string, id: string, staff: boolean, reason?: string) {
     const booking = await this.require(id);
     if (!staff && booking.userId !== userId) {
@@ -401,92 +482,370 @@ export class BookingEngine {
     if (booking.status === "CANCELLED" || booking.status === "NO_SHOW") {
       return { ...(await this.get(booking.id)), refundPaise: 0, refundPct: 0 };
     }
-    if (CANCEL_LOCKED.includes(booking.status)) {
+    if (!staff && CANCEL_LOCKED.includes(booking.status)) {
       throw new BadRequestException("Cannot cancel after handover");
+    }
+    if (staff && booking.status === "COMPLETED") {
+      throw new BadRequestException("Completed trips stay completed. Issue a refund from Payments instead.");
     }
 
     const policy = this.cancelPolicy(booking.rentalType, booking.startsAt);
     const refundPaise = await this.refundPaid(booking.id, policy.refundPct);
-    const cancelReason = reason ?? (staff ? "admin cancel" : "customer cancel");
-    await this.setStatus(booking.id, "CANCELLED", cancelReason);
+    return this.finishCancel(booking, reason ?? (staff ? "admin cancel" : "customer cancel"), refundPaise, policy.refundPct, policy.hoursBefore);
+  }
+
+  async adminCancel(
+    id: string,
+    reason: string,
+    actorId?: string,
+    meta?: { refundPaise?: number; refundPct?: number }
+  ) {
+    const booking = await this.require(id);
+    if (booking.status === "CANCELLED") return this.get(booking.id);
+    if (booking.status === "COMPLETED") {
+      throw new BadRequestException("Completed trips stay completed. Issue a refund from Payments instead.");
+    }
+    const fresh = await this.finishCancel(
+      booking,
+      reason,
+      meta?.refundPaise ?? 0,
+      meta?.refundPct ?? 0
+    );
+    if (actorId) {
+      await prisma.auditLog.create({
+        data: {
+          actorId,
+          action: "booking.cancel",
+          entity: "Booking",
+          entityId: booking.id,
+          payload: { reason, refundPaise: meta?.refundPaise ?? 0 },
+        },
+      }).catch(() => undefined);
+    }
+    return fresh;
+  }
+
+  private async finishCancel(
+    booking: { id: string; userId: string; publicId: string; vehicleId: string | null },
+    reason: string,
+    refundPaise: number,
+    refundPct: number,
+    hoursBefore?: number
+  ) {
+    await this.setStatus(booking.id, "CANCELLED", reason);
     await this.releaseVehicle(booking.id);
+    if (booking.vehicleId) {
+      await prisma.vehicle.updateMany({
+        where: { id: booking.vehicleId, status: "ON_TRIP" },
+        data: { status: "AVAILABLE" },
+      });
+    }
     await this.notifyCancelled(booking.userId, booking.publicId, {
-      refundPct: String(policy.refundPct),
+      refundPct: String(refundPct),
       refundAmount: formatInr(refundPaise),
-      reason: cancelReason,
+      reason,
     });
     await invalidateUserBookings(booking.userId);
     const fresh = await this.get(booking.id);
     return {
       ...fresh,
       refundPaise,
-      refundPct: policy.refundPct,
-      policyHoursBeforeStart: Math.round(policy.hoursBefore * 10) / 10,
+      refundPct,
+      policyHoursBeforeStart: hoursBefore != null ? Math.round(hoursBefore * 10) / 10 : undefined,
     };
   }
 
-  async adminCreate(body: {
-    userId?: string;
-    customerEmail?: string;
-    customerName?: string;
-    carModelId: string;
-    rentalType: RentalType;
-    startsAt: string;
-    endsAt: string;
-    pickupBranchId?: string;
-    dropBranchId?: string;
-    offerCode?: string;
-    extras?: ExtraInput[];
-    notes?: string;
-    flightNumber?: string;
-    packageId?: string;
-    terminalId?: string;
-    waitMinutes?: number;
-    estimatedKm?: number;
-    tripDirection?: TripDirection;
-    comped?: boolean;
-  }) {
-    const userId = await this.resolveCustomer(body.userId, body.customerEmail, body.customerName);
-    const quote = await this.quote({
-      userId,
-      carModelId: body.carModelId,
-      rentalType: body.rentalType,
-      startsAt: body.startsAt,
-      endsAt: body.endsAt,
-      pickupBranchId: body.pickupBranchId,
-      dropBranchId: body.dropBranchId,
-      offerCode: body.offerCode,
-      extras: body.extras,
-      packageId: body.packageId,
-      terminalId: body.terminalId,
-      flightNumber: body.flightNumber,
-      waitMinutes: body.waitMinutes,
-      estimatedKm: body.estimatedKm,
-      tripDirection: body.tripDirection,
+  /** Cars, vehicles and branches the admin booking form can choose from. */
+  async adminOptions(user: AuthUser) {
+    const scope = vehicleScopeWhere(user);
+    const [cars, vehicles, branches] = await Promise.all([
+      prisma.carModel.findMany({
+        where: user.cityId ? { cityId: user.cityId } : {},
+        orderBy: [{ displayOrder: "asc" }, { name: "asc" }],
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          cityId: true,
+          published: true,
+          city: { select: { name: true } },
+          pricingRules: { select: { rentalType: true, dailyPaise: true, under12Paise: true, depositPaise: true } },
+          doorstepPickup: true,
+          doorstepDrop: true,
+          pickupPaise: true,
+          dropPaise: true,
+        },
+      }),
+      prisma.vehicle.findMany({
+        where: { ...scope, status: "AVAILABLE" },
+        orderBy: { registration: "asc" },
+        select: {
+          id: true,
+          registration: true,
+          carModelId: true,
+          branchId: true,
+          documents: { select: { kind: true, expiresAt: true } },
+        },
+      }),
+      prisma.branch.findMany({
+        where: { active: true },
+        orderBy: { name: "asc" },
+        select: { id: true, name: true, cityId: true, city: { select: { name: true } } },
+      }),
+    ]);
+    return { cars, vehicles, branches };
+  }
+
+  /** Price a trip for the admin booking form without saving a quote. */
+  async adminPreview(body: AdminCreateInput) {
+    if (!body?.carModelId) throw new BadRequestException("Select a car");
+    const priced = await this.priceWindow({ ...body, allowPast: Boolean(body.offline), requireDoorstepAddress: false });
+    return {
+      amountPaise: priced.amountPaise,
+      depositPaise: priced.depositPaise,
+      tokenPaise: priced.tokenPaise,
+      days: priced.payload.days,
+      hours: priced.payload.hours,
+      breakdown: priced.payload.breakdown ?? [],
+      extras: priced.payload.extras ?? [],
+    };
+  }
+
+  async adminCreate(body: AdminCreateInput, actorId?: string) {
+    if (!body?.carModelId) throw new BadRequestException("Select a car");
+    if (!body.rentalType || !(body.rentalType in MAX_DAYS_BY_TYPE)) {
+      throw new BadRequestException("Select a rental type");
+    }
+    const essentials: CustomerEssentials = {
+      fullName: body.customerName,
+      phone: body.customerPhone,
+      dateOfBirth: body.dateOfBirth,
+      termsAccepted: body.termsAccepted,
+      address: body.address,
+    };
+    this.validateEssentials(essentials, true);
+    const amountPaise = optionalPaise(body.amountPaise, "Hire amount");
+    const depositPaise = optionalPaise(body.depositPaise, "Deposit");
+    const tokenPaise = optionalPaise(body.tokenPaise, "Token");
+
+    if (body.vehicleId) {
+      const vehicle = await prisma.vehicle.findUnique({
+        where: { id: body.vehicleId },
+        include: { documents: true },
+      });
+      if (!vehicle) throw new NotFoundException("Vehicle not found");
+      if (vehicle.carModelId !== body.carModelId) {
+        throw new BadRequestException("Vehicle is a different car model");
+      }
+      if (vehicle.status !== "AVAILABLE") throw new BadRequestException(`Vehicle is ${vehicle.status}`);
+      if (!insuranceCovers(vehicle.documents, new Date(body.endsAt))) {
+        throw new BadRequestException("Vehicle insurance must cover the booking dates");
+      }
+    }
+
+    // Validate the trip before creating a customer account.
+    await this.priceWindow({ ...body, userId: undefined, allowPast: Boolean(body.offline) });
+    const userId = await this.resolveCustomer(body.userId, body.customerEmail, body.customerName, body.customerPhone);
+    await this.applyEssentials(userId, essentials);
+
+    const priced = await this.priceWindow({ ...body, userId, allowPast: Boolean(body.offline) });
+    const quote = await prisma.quote.create({
+      data: {
+        userId,
+        carModelId: body.carModelId,
+        rentalType: body.rentalType,
+        startsAt: priced.startsAt,
+        endsAt: priced.endsAt,
+        amountPaise: amountPaise ?? priced.amountPaise,
+        depositPaise: depositPaise ?? priced.depositPaise,
+        tokenPaise: tokenPaise || priced.tokenPaise,
+        offerId: priced.offerId,
+        expiresAt: addMinutes(new Date(), QUOTE_TTL_MINUTES),
+        payload: priced.payload,
+      },
     });
-    const booking = await this.createBooking(userId, quote.id);
+    const booking = await this.createBooking(userId, quote.id, { staff: true, vehicleId: body.vehicleId });
     if (!booking) throw new BadRequestException("Could not create booking");
 
-    if (body.notes || body.flightNumber) {
-      await prisma.booking.update({
-        where: { id: booking.id },
+    await prisma.booking.update({
+      where: { id: booking.id },
+      data: {
+        notes: body.notes?.trim() || undefined,
+        flightNumber: body.flightNumber?.trim() || undefined,
+        termsAcceptedAt: body.termsAccepted ? new Date() : undefined,
+      },
+    });
+    await this.confirmHold(booking.id);
+
+    if (actorId) {
+      await prisma.auditLog.create({
         data: {
-          notes: body.notes ?? undefined,
-          flightNumber: body.flightNumber ?? undefined,
+          actorId,
+          action: body.offline ? "booking.offline_create" : "booking.admin_create",
+          entity: "Booking",
+          entityId: booking.id,
+          payload: { publicId: booking.publicId, userId },
         },
-      });
+      }).catch(() => undefined);
     }
 
     if (body.comped) {
-      const next: BookingStatus =
-        booking.rentalType === "SELF_DRIVE" ? "AWAITING_KYC" : "CONFIRMED";
-      await this.setStatus(booking.id, next, "admin-comped (token waived)");
-      await this.confirmHold(booking.id);
+      await this.advanceAfterPayment(booking.id, "admin-comped (token waived)");
+    }
+    await invalidateUserBookings(userId);
+    return this.get(booking.id);
+  }
+
+  private async isStaffCreated(bookingId: string) {
+    const row = await prisma.bookingStatusHistory.findFirst({
+      where: { bookingId, reason: STAFF_CREATED },
+      select: { id: true },
+    });
+    return Boolean(row);
+  }
+
+  async adminEssentials(id: string, body: CustomerEssentials, actorId?: string) {
+    const booking = await this.require(id);
+    this.validateEssentials(body);
+    await this.applyEssentials(booking.userId, body);
+    if (body.termsAccepted && !booking.termsAcceptedAt) {
+      await prisma.booking.update({ where: { id: booking.id }, data: { termsAcceptedAt: new Date() } });
+    }
+    if (actorId) {
+      await prisma.auditLog.create({
+        data: {
+          actorId,
+          action: "booking.essentials",
+          entity: "Booking",
+          entityId: booking.id,
+          payload: { userId: booking.userId, termsAccepted: Boolean(body.termsAccepted) },
+        },
+      }).catch(() => undefined);
     }
     return this.get(booking.id);
   }
 
-  async adminPatch(id: string, body: Record<string, unknown>) {
+  async sendOnlineInvite(id: string) {
+    const booking = await this.get(id);
+    if (!booking) throw new NotFoundException("Booking not found");
+    if (["COMPLETED", "CANCELLED", "NO_SHOW"].includes(booking.status)) {
+      throw new BadRequestException("This booking is closed");
+    }
+    const web = siteUrl();
+    const nextStep =
+      booking.status === "AWAITING_PAYMENT" || booking.status === "HOLD"
+        ? "Pay the booking token"
+        : booking.status === "AWAITING_KYC"
+          ? "Upload your KYC documents"
+          : booking.status === "AWAITING_SIGNATURE"
+            ? "Sign your rental agreement"
+            : "View your trip details";
+    const missing = [
+      !booking.user?.profile?.fullName && "full name",
+      !booking.user?.phone && "mobile number",
+      !booking.user?.profile?.dateOfBirth && "date of birth",
+      !booking.termsAcceptedAt && "accepted rental terms",
+    ].filter(Boolean);
+    if (missing.length) {
+      throw new BadRequestException(`Complete the customer details first: ${missing.join(", ")}`);
+    }
+    const actionUrl =
+      booking.status === "AWAITING_PAYMENT" || booking.status === "HOLD"
+        ? `${web}/checkout/pay?booking=${encodeURIComponent(booking.publicId)}`
+        : `${web}/account/bookings/${booking.id}`;
+    const payload = await this.bookingMailData(booking.publicId);
+    const result = await internalFetch<{ ok?: boolean; error?: string }>(
+      serviceUrls().notification,
+      "/internal/notify",
+      {
+        method: "POST",
+        signal: AbortSignal.timeout(20_000),
+        body: JSON.stringify({
+          template: "booking_online_invite",
+          toUserId: booking.userId,
+          ref: booking.publicId,
+          data: {
+            ...payload,
+            customerName: payload.customerName || "there",
+            customerEmail: booking.user.email,
+            nextStep,
+            actionUrl,
+          },
+        }),
+      }
+    ).catch((err) => ({ ok: false, error: err instanceof Error ? err.message : "Email failed" }));
+    return { ok: Boolean(result?.ok), error: result?.error ?? null, to: booking.user.email, actionUrl, nextStep };
+  }
+
+  private validateEssentials(body: CustomerEssentials, required = false) {
+    const name = String(body.fullName || "").trim();
+    if (required && name.length < 2) throw new BadRequestException("Enter the customer's full name");
+    if (name && name.length < 2) throw new BadRequestException("Enter the customer's full name");
+    if (required && !body.phone) throw new BadRequestException("Enter a valid 10-digit mobile number");
+    if (body.phone) this.normalizePhone(body.phone);
+    if (required && !body.dateOfBirth) throw new BadRequestException("Enter the customer's date of birth");
+    if (body.dateOfBirth) parseDateOfBirth(body.dateOfBirth);
+    if (required && body.termsAccepted !== true) throw new BadRequestException("Confirm the customer has accepted the rental terms");
+    if (body.email != null && String(body.email).trim()) {
+      const email = String(body.email).trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException("Enter a valid email address");
+    }
+    const a = body.address;
+    if (a && [a.line1, a.city, a.state, a.zip].some((v) => String(v || "").trim())) {
+      if (![a.line1, a.city, a.state, a.zip].every((v) => String(v || "").trim())) {
+        throw new BadRequestException("Address needs line 1, city, state and PIN code");
+      }
+    }
+  }
+
+  private async applyEssentials(userId: string, body: CustomerEssentials) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { profile: true, addresses: true },
+    });
+    if (!user) throw new NotFoundException("Customer not found");
+    const fullName = String(body.fullName || "").trim().replace(/\s+/g, " ");
+    const dateOfBirth = body.dateOfBirth ? parseDateOfBirth(body.dateOfBirth) : undefined;
+    if (body.phone) {
+      const phone = this.normalizePhone(body.phone);
+      if (phone !== user.phone) {
+        const taken = await prisma.user.findFirst({ where: { phone, NOT: { id: userId } }, select: { id: true } });
+        if (taken) throw new BadRequestException("This mobile number belongs to another customer");
+        await prisma.user.update({ where: { id: userId }, data: { phone } });
+      }
+    }
+    if (body.email != null && String(body.email).trim()) {
+      const email = String(body.email).trim().toLowerCase();
+      if (email !== user.email.toLowerCase()) {
+        const taken = await prisma.user.findFirst({ where: { email, NOT: { id: userId } }, select: { id: true } });
+        if (taken) throw new BadRequestException("This email belongs to another customer");
+        await prisma.user.update({ where: { id: userId }, data: { email } });
+      }
+    }
+    if (fullName || dateOfBirth) {
+      await prisma.customerProfile.upsert({
+        where: { userId },
+        create: { userId, fullName: fullName || user.email.split("@")[0], dateOfBirth },
+        update: { ...(fullName ? { fullName } : {}), ...(dateOfBirth ? { dateOfBirth } : {}) },
+      });
+    }
+    const a = body.address;
+    if (a?.line1?.trim()) {
+      const data = {
+        line1: a.line1.trim(),
+        line2: a.line2?.trim() || null,
+        city: String(a.city).trim(),
+        state: String(a.state).trim(),
+        zip: String(a.zip).trim(),
+      };
+      const current = user.addresses.find((row) => row.isDefault) ?? user.addresses[0];
+      if (current) await prisma.address.update({ where: { id: current.id }, data });
+      else await prisma.address.create({ data: { userId, ...data, isDefault: true } });
+    }
+    await invalidateUserProfile(userId);
+  }
+
+  async adminPatch(id: string, body: Record<string, unknown>, actorId?: string) {
     const booking = await this.require(id);
     const notes = body.notes != null ? String(body.notes) : undefined;
     const flightNumber = body.flightNumber != null ? String(body.flightNumber) : undefined;
@@ -496,6 +855,19 @@ export class BookingEngine {
     const endsAt = body.endsAt ? new Date(String(body.endsAt)) : booking.endsAt;
     const pickupBranchId = body.pickupBranchId != null ? String(body.pickupBranchId) : booking.pickupBranchId;
     const dropBranchId = body.dropBranchId != null ? String(body.dropBranchId) : booking.dropBranchId;
+    const doorstepPickup = body.doorstepPickup != null ? Boolean(body.doorstepPickup) : booking.doorstepPickup;
+    const doorstepDrop = body.doorstepDrop != null ? Boolean(body.doorstepDrop) : booking.doorstepDrop;
+    const pickupAddress = body.pickupAddress != null ? String(body.pickupAddress) : booking.pickupAddress || "";
+    const dropAddress = body.dropAddress != null ? String(body.dropAddress) : booking.dropAddress || "";
+    const amountPaise = optionalPaise(body.amountPaise, "Hire amount");
+    const depositPaise = optionalPaise(body.depositPaise, "Deposit");
+    const tokenPaise = optionalPaise(body.tokenPaise, "Token");
+    const money = {
+      ...(amountPaise != null ? { amountPaise } : {}),
+      ...(depositPaise != null ? { depositPaise } : {}),
+      ...(tokenPaise != null ? { tokenPaise } : {}),
+    };
+    const closed = ["COMPLETED", "CANCELLED", "NO_SHOW"].includes(booking.status);
 
     const datesChanged =
       startsAt.getTime() !== booking.startsAt.getTime() ||
@@ -503,15 +875,105 @@ export class BookingEngine {
       carModelId !== booking.carModelId ||
       rentalType !== booking.rentalType ||
       pickupBranchId !== booking.pickupBranchId ||
-      dropBranchId !== booking.dropBranchId;
+      dropBranchId !== booking.dropBranchId ||
+      doorstepPickup !== booking.doorstepPickup ||
+      doorstepDrop !== booking.doorstepDrop ||
+      pickupAddress !== (booking.pickupAddress || "") ||
+      dropAddress !== (booking.dropAddress || "");
+
+    if (closed && (datesChanged || Object.keys(money).length)) {
+      throw new BadRequestException("This booking is closed and cannot be edited");
+    }
 
     if (!datesChanged) {
-      return prisma.booking.update({
+      const updated = await prisma.booking.update({
         where: { id: booking.id },
-        data: { notes, flightNumber },
+        data: { notes, flightNumber, ...money },
       });
+      if (Object.keys(money).length && actorId) {
+        await prisma.auditLog.create({
+          data: {
+            actorId,
+            action: "booking.amount",
+            entity: "Booking",
+            entityId: booking.id,
+            payload: { publicId: booking.publicId, ...money },
+          },
+        }).catch(() => undefined);
+      }
+      return this.get(booking.id);
     }
-    if (CANCEL_LOCKED.includes(booking.status) || booking.status === "COMPLETED") {
+
+    const onTrip = ["HANDOVER", "ONGOING", "RETURN_PENDING"].includes(booking.status);
+    if (onTrip) {
+      if (
+        startsAt.getTime() !== booking.startsAt.getTime() ||
+        carModelId !== booking.carModelId ||
+        rentalType !== booking.rentalType ||
+        pickupBranchId !== booking.pickupBranchId ||
+        dropBranchId !== booking.dropBranchId ||
+        doorstepPickup !== booking.doorstepPickup ||
+        doorstepDrop !== booking.doorstepDrop
+      ) {
+        throw new BadRequestException("During a trip you can only extend the return time");
+      }
+      if (!(endsAt.getTime() > booking.endsAt.getTime())) {
+        throw new BadRequestException("Choose a later return time to extend this trip");
+      }
+      await this.assertFreeForExtension(booking, endsAt);
+      const priced = await this.priceWindow({
+        carModelId,
+        rentalType,
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
+        pickupBranchId,
+        dropBranchId,
+        doorstepPickup,
+        doorstepDrop,
+        pickupAddress,
+        dropAddress,
+        allowPast: true,
+      });
+      if (booking.vehicleId) {
+        await prisma.availabilityBlock.updateMany({
+          where: {
+            vehicleId: booking.vehicleId,
+            OR: [{ reason: `HOLD:${booking.id}` }, { reason: `BOOKING:${booking.id}` }],
+          },
+          data: { endsAt: priced.endsAt },
+        });
+      }
+      const updated = await prisma.booking.update({
+        where: { id: booking.id },
+        data: {
+          notes,
+          flightNumber,
+          endsAt: priced.endsAt,
+          amountPaise: amountPaise ?? priced.amountPaise,
+          depositPaise: depositPaise ?? priced.depositPaise,
+          ...(tokenPaise != null ? { tokenPaise } : {}),
+        },
+      });
+      if (actorId) {
+        await prisma.auditLog.create({
+          data: {
+            actorId,
+            action: "booking.extend",
+            entity: "Booking",
+            entityId: booking.id,
+            payload: {
+              publicId: booking.publicId,
+              from: booking.endsAt.toISOString(),
+              to: priced.endsAt.toISOString(),
+              amountPaise: updated.amountPaise,
+            },
+          },
+        }).catch(() => undefined);
+      }
+      return this.get(booking.id);
+    }
+
+    if (booking.status === "COMPLETED") {
       throw new BadRequestException("Cannot change dates after handover");
     }
 
@@ -522,6 +984,11 @@ export class BookingEngine {
       endsAt: endsAt.toISOString(),
       pickupBranchId,
       dropBranchId,
+      doorstepPickup,
+      doorstepDrop,
+      pickupAddress,
+      dropAddress,
+      allowPast: true,
     });
 
     await this.releaseVehicle(booking.id);
@@ -554,15 +1021,39 @@ export class BookingEngine {
           endsAt: priced.endsAt,
           pickupBranchId: priced.payload.pickupBranchId,
           dropBranchId: priced.payload.dropBranchId,
-          amountPaise: priced.amountPaise,
-          depositPaise: priced.depositPaise,
-          tokenPaise: priced.tokenPaise,
+          doorstepPickup: Boolean(priced.payload.doorstepPickup),
+          doorstepDrop: Boolean(priced.payload.doorstepDrop),
+          pickupAddress: priced.payload.pickupAddress || null,
+          dropAddress: priced.payload.dropAddress || null,
+          pickupFeePaise: priced.payload.pickupFeePaise || 0,
+          dropFeePaise: priced.payload.dropFeePaise || 0,
+          amountPaise: amountPaise ?? priced.amountPaise,
+          depositPaise: depositPaise ?? priced.depositPaise,
+          tokenPaise: tokenPaise ?? priced.tokenPaise,
           vehicleId: reserved.vehicleId,
           tripDirection: priced.payload.tripDirection ?? null,
         },
       });
       await freezeBookingCommission(booking.id);
-      return prisma.booking.findUniqueOrThrow({ where: { id: booking.id } });
+      if (actorId) {
+        await prisma.auditLog.create({
+          data: {
+            actorId,
+            action: "booking.edit",
+            entity: "Booking",
+            entityId: booking.id,
+            payload: {
+              publicId: booking.publicId,
+              carModelId,
+              rentalType,
+              startsAt: priced.startsAt.toISOString(),
+              endsAt: priced.endsAt.toISOString(),
+              amountPaise: amountPaise ?? priced.amountPaise,
+            },
+          },
+        }).catch(() => undefined);
+      }
+      return this.get(booking.id);
     } catch (err) {
       if (booking.vehicleId) {
         await internalFetch(serviceUrls().catalog, "/internal/availability/reserve", {
@@ -583,27 +1074,133 @@ export class BookingEngine {
     }
   }
 
-  async adminStatus(id: string, to: BookingStatus, reason?: string, comped?: boolean) {
+  async adminStatus(id: string, to: BookingStatus, reason?: string, comped?: boolean, actorId?: string) {
     const booking = await this.require(id);
-    if (to === "CONFIRMED") {
+    if (!to || !(to in BookingStatus)) throw new BadRequestException("Choose a valid status");
+    if (booking.status === to) return this.get(booking.id);
+    const from = booking.status;
+    const closed: BookingStatus[] = ["COMPLETED", "CANCELLED", "NO_SHOW"];
+    if (closed.includes(from)) {
+      if ((from === "CANCELLED" || from === "NO_SHOW") && to === "AWAITING_PAYMENT") {
+        const why = reason?.trim() || "admin reopen";
+        await this.setStatus(booking.id, to, why);
+        try {
+          const reserved = await internalFetch<{ vehicleId: string }>(
+            serviceUrls().catalog,
+            "/internal/availability/reserve",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                carModelId: booking.carModelId,
+                vehicleId: booking.vehicleId || undefined,
+                startsAt: booking.startsAt.toISOString(),
+                endsAt: booking.endsAt.toISOString(),
+                bookingId: booking.id,
+              }),
+            }
+          );
+          await prisma.booking.update({
+            where: { id: booking.id },
+            data: { vehicleId: reserved.vehicleId },
+          });
+        } catch {
+          /* Staff can assign a free car after reopening. */
+        }
+        if (actorId) {
+          await prisma.auditLog.create({
+            data: {
+              actorId,
+              action: "booking.status",
+              entity: "Booking",
+              entityId: booking.id,
+              payload: { from, to, reason: why },
+            },
+          }).catch(() => undefined);
+        }
+        return this.get(booking.id);
+      }
+      throw new BadRequestException("This booking is closed and cannot change status");
+    }
+    const onTrip: BookingStatus[] = ["HANDOVER", "ONGOING", "RETURN_PENDING"];
+    if (onTrip.includes(from) && !["HANDOVER", "ONGOING", "RETURN_PENDING", "COMPLETED"].includes(to)) {
+      throw new BadRequestException("A trip that has started can only move forward to return or completion");
+    }
+    if (to === "COMPLETED" && !onTrip.includes(from)) {
+      throw new BadRequestException("Start the trip with a handover before completing it");
+    }
+    if ((to === "HANDOVER" || to === "ONGOING" || to === "RETURN_PENDING") && !onTrip.includes(from)) {
+      throw new BadRequestException("Record the handover inspection to start this trip");
+    }
+    if (to === "RETURN_PENDING") {
+      throw new BadRequestException("Record the return inspection to move into return pending");
+    }
+    if (to === "COMPLETED") {
+      const openReturn = await prisma.inspection.findFirst({
+        where: { bookingId: booking.id, type: "RETURN", status: "OPEN" },
+      });
+      if (openReturn) throw new BadRequestException("Close the open return inspection to complete this trip");
+    }
+    if (["AWAITING_KYC", "AWAITING_SIGNATURE", "CONFIRMED"].includes(to)) {
       const paid = await prisma.payment.findFirst({
         where: {
           bookingId: booking.id,
           status: "SUCCESS",
-          kind: { in: ["TOKEN", "BALANCE"] },
+          kind: { in: ["TOKEN", "BALANCE", "WALLET"] },
         },
       });
-      if (!paid && !comped) {
+      const waived = paid || comped || (await prisma.bookingStatusHistory.findFirst({
+        where: { bookingId: booking.id, reason: { startsWith: "admin-comped" } },
+        select: { id: true },
+      }));
+      if (!waived) {
         throw new BadRequestException("Token payment required (or mark as comped)");
       }
+    }
+    if (to === "DRAFT" || to === "HOLD") throw new BadRequestException("This status is set by the system");
+    if (to === "AWAITING_SIGNATURE" && booking.rentalType === "SELF_DRIVE") {
+      let kyc = await prisma.kycCase.findFirst({ where: { bookingId: booking.id, status: "APPROVED" } });
+      if (!kyc) {
+        await this.reuseKyc(booking.id);
+        kyc = await prisma.kycCase.findFirst({ where: { bookingId: booking.id, status: "APPROVED" } });
+      }
+      if (!kyc) throw new BadRequestException("Approve KYC before moving to signature");
+      const fresh = await this.require(booking.id);
+      if (fresh.status === to) return this.get(booking.id);
     }
     if (to === "HANDOVER" && booking.rentalType === "SELF_DRIVE") {
       await this.assertSelfDriveHandoverReady(booking.id);
     }
-    await this.setStatus(id, to, reason ?? (comped ? "admin-comped" : "admin"));
-    if (to === "CONFIRMED") await this.confirmHold(id);
-    if (to === "CANCELLED" || to === "NO_SHOW") await this.releaseVehicle(id);
-    return this.get(id);
+    const why = reason?.trim() || (comped ? "admin-comped" : "admin");
+    await this.setStatus(booking.id, to, comped && !why.startsWith("admin-comped") ? `admin-comped: ${why}` : why);
+    if (["AWAITING_KYC", "AWAITING_SIGNATURE", "CONFIRMED"].includes(to)) await this.confirmHold(booking.id);
+    if (to === "AWAITING_KYC" || to === "AWAITING_SIGNATURE") await this.reuseKyc(booking.id);
+    if (to === "CONFIRMED") void this.notifyConfirmed(booking.userId, booking.publicId).catch(() => undefined);
+    if (to === "CANCELLED" || to === "NO_SHOW") await this.releaseVehicle(booking.id);
+    if (to === "COMPLETED") {
+      await this.releaseVehicle(booking.id);
+      if (booking.vehicleId) {
+        await prisma.vehicle.updateMany({
+          where: { id: booking.vehicleId, status: "ON_TRIP" },
+          data: { status: "AVAILABLE" },
+        });
+      }
+      await internalFetch(serviceUrls().partner, "/internal/ledger/trip-complete", {
+        method: "POST",
+        body: JSON.stringify({ bookingId: booking.id }),
+      }).catch(() => undefined);
+    }
+    if (actorId) {
+      await prisma.auditLog.create({
+        data: {
+          actorId,
+          action: "booking.status",
+          entity: "Booking",
+          entityId: booking.id,
+          payload: { from, to, reason: why },
+        },
+      }).catch(() => undefined);
+    }
+    return this.get(booking.id);
   }
 
   async assignVehicle(id: string, vehicleId: string) {
@@ -645,7 +1242,7 @@ export class BookingEngine {
         }),
       }
     );
-    if (["CONFIRMED", "AWAITING_KYC", "AWAITING_SIGNATURE"].includes(booking.status)) {
+    if (["CONFIRMED", "AWAITING_KYC", "AWAITING_SIGNATURE"].includes(booking.status) || (await this.isStaffCreated(booking.id))) {
       await this.confirmHold(booking.id);
     }
 
@@ -809,36 +1406,70 @@ export class BookingEngine {
 
   async paymentCaptured(id: string) {
     const booking = await this.require(id);
+    // Later balance payments must not roll a booking back to the start of the flow.
+    if (!["DRAFT", "HOLD", "AWAITING_PAYMENT"].includes(booking.status)) return this.get(booking.id);
+    await this.advanceAfterPayment(booking.id, "payment captured");
+    return this.get(booking.id);
+  }
+
+  private async advanceAfterPayment(id: string, reason: string) {
+    const booking = await this.require(id);
     const next: BookingStatus =
       booking.rentalType === "SELF_DRIVE" ? "AWAITING_KYC" : "CONFIRMED";
-    await this.setStatus(booking.id, next, "payment captured");
+    await this.setStatus(booking.id, next, reason);
     await this.confirmHold(booking.id);
-    if (next === "AWAITING_KYC") {
-      await internalFetch(
-        serviceUrls().document,
-        "/internal/kyc/apply-reusable",
-        { method: "POST", body: JSON.stringify({ bookingId: booking.id }) }
-      ).catch(() => undefined);
-    }
+    if (next === "AWAITING_KYC") await this.reuseKyc(booking.id);
     if (next === "CONFIRMED") {
-      await this.notifyConfirmed(booking.userId, booking.publicId);
+      void this.notifyConfirmed(booking.userId, booking.publicId).catch(() => undefined);
     }
-    return this.get(booking.id);
+  }
+
+  private kycReuser?: (bookingId: string) => Promise<unknown>;
+
+  /** Lets the document engine run in-process without a circular dependency. */
+  registerKycReuser(fn: (bookingId: string) => Promise<unknown>) {
+    this.kycReuser = fn;
+  }
+
+  private async reuseKyc(bookingId: string) {
+    if (this.kycReuser) {
+      await this.kycReuser(bookingId).catch((err) => console.error("kyc reuse failed", bookingId, err));
+      return;
+    }
+    await internalFetch(
+      serviceUrls().document,
+      "/internal/kyc/apply-reusable",
+      { method: "POST", body: JSON.stringify({ bookingId }) }
+    ).catch(() => undefined);
   }
 
   async kycApproved(id: string) {
     const booking = await this.require(id);
     if (booking.status === "AWAITING_KYC") {
-      await this.setStatus(booking.id, "AWAITING_SIGNATURE", "kyc approved");
+      const signed = await prisma.agreement.findFirst({
+        where: { bookingId: booking.id, status: { in: ["SIGNED", "WAIVED"] } },
+        select: { id: true },
+      });
+      if (signed) {
+        await this.setStatus(booking.id, "CONFIRMED", "kyc approved and agreement signed");
+        void this.notifyConfirmed(booking.userId, booking.publicId).catch(() => undefined);
+      } else {
+        await this.setStatus(booking.id, "AWAITING_SIGNATURE", "kyc approved");
+      }
     }
     return this.get(booking.id);
   }
 
   async agreementSigned(id: string) {
     const booking = await this.require(id);
+    if (booking.status === "AWAITING_KYC" && booking.rentalType === "SELF_DRIVE") {
+      const kyc = await prisma.kycCase.findFirst({ where: { bookingId: booking.id, status: "APPROVED" } });
+      if (!kyc) return this.get(booking.id);
+    }
     if (booking.status === "AWAITING_SIGNATURE" || booking.status === "AWAITING_KYC") {
       await this.setStatus(booking.id, "CONFIRMED", "agreement signed");
-      await this.notifyConfirmed(booking.userId, booking.publicId);
+      await this.confirmHold(booking.id);
+      void this.notifyConfirmed(booking.userId, booking.publicId).catch(() => undefined);
     }
     return this.get(booking.id);
   }
@@ -897,8 +1528,9 @@ export class BookingEngine {
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: {
-          user: { select: { email: true, phone: true, profile: { select: { fullName: true } } } },
+          user: { select: { id: true, email: true, phone: true, profile: { select: { fullName: true } } } },
           payments: { select: { id: true, status: true, kind: true, amountPaise: true } },
+          kycCase: { select: { id: true, status: true } },
           extras: true,
           pickupBranch: { select: { id: true, name: true } },
           dropBranch: { select: { id: true, name: true } },
@@ -932,9 +1564,7 @@ export class BookingEngine {
     const start = new Date(`${key}-01T00:00:00+05:30`);
     const end = new Date(`${nextKey}-01T00:00:00+05:30`);
     const daysInMonth = Math.round((end.getTime() - start.getTime()) / 86_400_000);
-    const scope = `${user.id}:${user.cityId || ""}:${user.branchId || ""}`;
-
-    return remember(`dd:occ:${scope}:${key}`, 25, async () => {
+    return (async () => {
       const [rows, models] = await Promise.all([
         prisma.booking.findMany({
           where: {
@@ -975,16 +1605,21 @@ export class BookingEngine {
       }
       const peak = days.reduce((best, day) => (day.count > (best?.count || 0) ? day : best), days[0] || null);
       return { month: key, days, peak: peak ? { date: peak.date, count: peak.count } : null };
-    });
+    })();
   }
 
   async expireHolds() {
     const cutoff = addMinutes(new Date(), -HOLD_MINUTES);
+    const staffCutoff = addMinutes(new Date(), -STAFF_HOLD_HOURS * 60);
     const stale = await prisma.booking.findMany({
       where: {
         status: { in: ["HOLD", "AWAITING_PAYMENT"] },
         createdAt: { lt: cutoff },
         payments: { none: { status: "SUCCESS" } },
+        OR: [
+          { history: { none: { reason: STAFF_CREATED } } },
+          { createdAt: { lt: staffCutoff } },
+        ],
       },
       select: { id: true },
     });
@@ -1001,6 +1636,8 @@ export class BookingEngine {
       where: {
         status: { in: ["CONFIRMED", "AWAITING_KYC", "AWAITING_SIGNATURE"] },
         startsAt: { lt: cutoff },
+        // Offline bookings entered after their start time get the same grace from entry.
+        createdAt: { lt: cutoff },
       },
       select: { id: true },
     });
@@ -1500,7 +2137,13 @@ export class BookingEngine {
     waitMinutes?: number;
     estimatedKm?: number;
     tripDirection?: TripDirection;
+    doorstepPickup?: boolean;
+    doorstepDrop?: boolean;
+    pickupAddress?: string;
+    dropAddress?: string;
     userId?: string;
+    allowPast?: boolean;
+    requireDoorstepAddress?: boolean;
   }) {
     const startsAt = new Date(input.startsAt);
     let endsAt = new Date(input.endsAt);
@@ -1508,7 +2151,7 @@ export class BookingEngine {
       throw new BadRequestException("Invalid dates");
     }
     if (!(startsAt < endsAt)) throw new BadRequestException("Invalid dates");
-    if (startsAt < new Date()) throw new BadRequestException("Cannot book in the past");
+    if (!input.allowPast && startsAt < new Date()) throw new BadRequestException("Cannot book in the past");
 
     let days = daysBetween(startsAt, endsAt);
     const cap = MAX_DAYS_BY_TYPE[input.rentalType] ?? 30;
@@ -1676,6 +2319,20 @@ export class BookingEngine {
       tripDirection = "ROUND_TRIP";
     }
 
+    const doorstep = this.doorstepChoice(model, input);
+    if (doorstep.pickupFeePaise) {
+      extras.push({ label: "Doorstep pickup", amountPaise: doorstep.pickupFeePaise });
+      breakdown.push({ label: "Doorstep pickup", amountPaise: doorstep.pickupFeePaise });
+    } else if (doorstep.doorstepPickup) {
+      breakdown.push({ label: "Doorstep pickup", amountPaise: 0 });
+    }
+    if (doorstep.dropFeePaise) {
+      extras.push({ label: "Doorstep drop", amountPaise: doorstep.dropFeePaise });
+      breakdown.push({ label: "Doorstep drop", amountPaise: doorstep.dropFeePaise });
+    } else if (doorstep.doorstepDrop) {
+      breakdown.push({ label: "Doorstep drop", amountPaise: 0 });
+    }
+
     const extrasPaise = this.sumExtras(extras);
     const grossPaise = amountPaise + waitPaise + nightPaise + driverAllowancePaise;
     amountPaise = grossPaise + (extrasPaise - waitPaise - nightPaise - driverAllowancePaise);
@@ -1705,6 +2362,12 @@ export class BookingEngine {
       waitMinutes: waitMinutes || undefined,
       estimatedKm,
       tripDirection,
+      doorstepPickup: doorstep.doorstepPickup,
+      doorstepDrop: doorstep.doorstepDrop,
+      pickupAddress: doorstep.pickupAddress || undefined,
+      dropAddress: doorstep.dropAddress || undefined,
+      pickupFeePaise: doorstep.pickupFeePaise || undefined,
+      dropFeePaise: doorstep.dropFeePaise || undefined,
       grossPaise,
       oneWayPaise: oneWayPaise || undefined,
       waitPaise: waitPaise || undefined,
@@ -1715,6 +2378,43 @@ export class BookingEngine {
 
     const tokenPaise = model.tokenPaise > 0 ? model.tokenPaise : DEFAULT_TOKEN_PAISE;
     return { startsAt, endsAt, amountPaise, depositPaise, tokenPaise, offerId, payload };
+  }
+
+  private doorstepChoice(
+    model: { doorstepPickup: boolean; doorstepDrop: boolean; pickupPaise: number; dropPaise: number },
+    input: {
+      doorstepPickup?: boolean;
+      doorstepDrop?: boolean;
+      pickupAddress?: string;
+      dropAddress?: string;
+      requireDoorstepAddress?: boolean;
+    }
+  ) {
+    const doorstepPickup = Boolean(input.doorstepPickup);
+    const doorstepDrop = Boolean(input.doorstepDrop);
+    if (doorstepPickup && !model.doorstepPickup) {
+      throw new BadRequestException("Doorstep pickup is not offered for this car");
+    }
+    if (doorstepDrop && !model.doorstepDrop) {
+      throw new BadRequestException("Doorstep drop is not offered for this car");
+    }
+    const pickupAddress = String(input.pickupAddress || "").trim();
+    const dropAddress = String(input.dropAddress || "").trim();
+    const requireAddress = input.requireDoorstepAddress !== false;
+    if (requireAddress && doorstepPickup && pickupAddress.length < 5) {
+      throw new BadRequestException("Enter the doorstep pickup address");
+    }
+    if (requireAddress && doorstepDrop && dropAddress.length < 5) {
+      throw new BadRequestException("Enter the doorstep drop address");
+    }
+    return {
+      doorstepPickup,
+      doorstepDrop,
+      pickupAddress: doorstepPickup ? pickupAddress : "",
+      dropAddress: doorstepDrop ? dropAddress : "",
+      pickupFeePaise: doorstepPickup ? Math.max(0, model.pickupPaise || 0) : 0,
+      dropFeePaise: doorstepDrop ? Math.max(0, model.dropPaise || 0) : 0,
+    };
   }
 
   private pickPriceRule(
@@ -1826,7 +2526,8 @@ export class BookingEngine {
     await prisma.bookingStatusHistory.create({
       data: { bookingId: id, from: booking.status, to, reason },
     });
-    await this.emitRealtime(id, booking.publicId, to, reason);
+    void this.emitRealtime(id, booking.publicId, to, reason);
+    await invalidateUserBookings(booking.userId).catch(() => undefined);
     if (to === "COMPLETED") {
       await internalFetch(serviceUrls().platform, "/internal/loyalty/booking-completed", {
         method: "POST",
@@ -1848,6 +2549,54 @@ export class BookingEngine {
       method: "POST",
       body: JSON.stringify({ bookingId }),
     }).catch(() => undefined);
+  }
+
+  private async assertFreeForExtension(
+    booking: { id: string; vehicleId: string | null; endsAt: Date },
+    endsAt: Date
+  ) {
+    if (!booking.vehicleId) return;
+    const settings = await prisma.catalogSettings.findUnique({ where: { id: "default" } });
+    const bufferHours = settings?.bufferHours ?? 3;
+    const from = booking.endsAt;
+    const to = new Date(endsAt.getTime() + bufferHours * 3_600_000);
+    const [otherBooking, block, job] = await Promise.all([
+      prisma.booking.findFirst({
+        where: {
+          id: { not: booking.id },
+          vehicleId: booking.vehicleId,
+          status: { in: ["HOLD", "AWAITING_PAYMENT", "AWAITING_KYC", "AWAITING_SIGNATURE", "CONFIRMED", "HANDOVER", "ONGOING", "RETURN_PENDING"] },
+          startsAt: { lt: to },
+          endsAt: { gt: from },
+        },
+        select: { publicId: true },
+      }),
+      prisma.availabilityBlock.findFirst({
+        where: {
+          vehicleId: booking.vehicleId,
+          startsAt: { lt: to },
+          endsAt: { gt: from },
+          NOT: { OR: [{ reason: `HOLD:${booking.id}` }, { reason: `BOOKING:${booking.id}` }] },
+        },
+        select: { id: true },
+      }),
+      prisma.maintenanceJob.findFirst({
+        where: {
+          vehicleId: booking.vehicleId,
+          status: { in: ["SCHEDULED", "IN_PROGRESS"] },
+          startsAt: { lt: to },
+          endsAt: { gt: from },
+        },
+        select: { id: true },
+      }),
+    ]);
+    if (otherBooking || block || job) {
+      throw new BadRequestException(
+        otherBooking
+          ? `This car is already booked as ${otherBooking.publicId} during the extension`
+          : "This car is blocked or in the workshop during the extension"
+      );
+    }
   }
 
   private async releaseVehicle(bookingId: string) {
@@ -1989,26 +2738,22 @@ export class BookingEngine {
 
   private async refundPaid(bookingId: string, refundPct: number) {
     if (refundPct <= 0) return 0;
-    const payments = await prisma.payment.findMany({
-      where: { bookingId, status: { in: ["SUCCESS", "PARTIALLY_REFUNDED"] }, kind: { in: ["TOKEN", "BALANCE"] } },
-      include: { refunds: true },
-    });
-    let total = 0;
-    for (const payment of payments) {
-      const already = payment.refunds.reduce((sum, r) => sum + r.amountPaise, 0);
-      const remaining = Math.max(0, payment.amountPaise - already);
-      const amount = Math.round((payment.amountPaise * refundPct) / 100);
-      const toRefund = Math.min(remaining, amount);
-      if (toRefund <= 0) continue;
-      await prisma.refund.create({ data: { paymentId: payment.id, amountPaise: toRefund } });
-      const full = already + toRefund >= payment.amountPaise;
-      await prisma.payment.update({
-        where: { id: payment.id },
-        data: { status: full ? "REFUNDED" : "PARTIALLY_REFUNDED" },
-      });
-      total += toRefund;
+    if (this.payments) {
+      const result = await this.payments.policyRefund(bookingId, refundPct);
+      return result.refundPaise ?? 0;
     }
-    return total;
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), 30000);
+    try {
+      const result = await internalFetch<{ refundPaise?: number }>(
+        serviceUrls().payment,
+        `/internal/bookings/${bookingId}/policy-refund`,
+        { method: "POST", body: JSON.stringify({ refundPct }), signal: timeout.signal }
+      );
+      return result.refundPaise ?? 0;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async assertSelfDriveHandoverReady(bookingId: string) {
@@ -2024,29 +2769,46 @@ export class BookingEngine {
     }
   }
 
-  private async resolveCustomer(userId?: string, customerEmail?: string, customerName?: string) {
-    let id = userId;
-    if (id) {
-      const user = await prisma.user.findUnique({ where: { id } });
+  private async resolveCustomer(userId?: string, customerEmail?: string, customerName?: string, customerPhone?: string) {
+    const phone = customerPhone ? this.normalizePhone(customerPhone) : undefined;
+    if (userId) {
+      const user = await prisma.user.findUnique({ where: { id: userId } });
       if (!user) throw new NotFoundException("Customer not found");
-    } else if (customerEmail) {
-      const user = await prisma.user.findUnique({
-        where: { email: customerEmail.trim().toLowerCase() },
-      });
-      if (!user) throw new NotFoundException("Customer not found — create the customer first");
-      id = user.id;
-    } else {
-      throw new BadRequestException("userId or customerEmail required");
+      if (user.status === "DISABLED") throw new BadRequestException("This customer account is disabled");
+      return user.id;
     }
-    const name = customerName?.trim();
-    if (name) {
-      await prisma.customerProfile.upsert({
-        where: { userId: id },
-        update: { fullName: name },
-        create: { userId: id, fullName: name },
-      });
+    const email = String(customerEmail || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new BadRequestException("Enter a valid customer email");
     }
-    return id;
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (user) {
+      if (user.status === "DISABLED") throw new BadRequestException("This customer account is disabled");
+      return user.id;
+    }
+    const fullName = String(customerName || "").trim().replace(/\s+/g, " ");
+    if (fullName.length < 2) throw new BadRequestException("Enter the new customer's full name");
+    if (phone) {
+      const taken = await prisma.user.findUnique({ where: { phone }, select: { email: true } });
+      if (taken) throw new BadRequestException(`This mobile number is already registered to ${taken.email}`);
+    }
+    const role = await prisma.role.upsert({
+      where: { name: "CUSTOMER" },
+      create: { name: "CUSTOMER" },
+      update: {},
+    });
+    const created = await prisma.user.create({
+      data: {
+        firebaseUid: `otp:${email}`,
+        email,
+        phone,
+        profile: { create: { fullName } },
+        roles: { create: { roleId: role.id } },
+        wallet: { create: { balancePaise: 0 } },
+        loyalty: { create: { points: 0 } },
+      },
+    });
+    return created.id;
   }
 
   private async hydrateQuote(quote: {
@@ -2114,9 +2876,10 @@ export class BookingEngine {
       extras: true,
       payments: { include: { refunds: true }, orderBy: { createdAt: "asc" as const } },
       kycCase: { include: { documents: true } },
-      agreements: { include: { envelope: true } },
+      agreements: { include: { envelope: true }, orderBy: { createdAt: "desc" as const } },
       driverAssignment: { include: { driver: { select: { id: true, fullName: true, phone: true } } } },
       inspections: { include: { photos: true, items: true, damages: true }, orderBy: { createdAt: "asc" as const } },
+      invoices: { select: { id: true, number: true, amountPaise: true, createdAt: true }, orderBy: { createdAt: "desc" as const } },
       pickupBranch: { select: { id: true, name: true, cityId: true, city: { select: { name: true, state: true } } } },
       dropBranch: { select: { id: true, name: true, cityId: true, city: { select: { name: true, state: true } } } },
       terminal: { select: { id: true, name: true, code: true } },
@@ -2127,6 +2890,7 @@ export class BookingEngine {
           registration: true,
           status: true,
           color: true,
+          odometerKm: true,
           carModel: {
             select: {
               id: true,
@@ -2136,6 +2900,10 @@ export class BookingEngine {
               seats: true,
               fuel: true,
               transmission: true,
+              doorstepPickup: true,
+              doorstepDrop: true,
+              pickupPaise: true,
+              dropPaise: true,
               images: { select: { url: true }, take: 1, orderBy: { sortOrder: "asc" as const } },
             },
           },
@@ -2143,7 +2911,15 @@ export class BookingEngine {
       },
       subscription: { select: { id: true, status: true, swapCount: true, swapDueReason: true } },
       review: { select: { id: true, rating: true, body: true, published: true, flagged: true } },
-      user: { select: { id: true, email: true, phone: true, profile: { select: { fullName: true } } } },
+      user: {
+        select: {
+          id: true,
+          email: true,
+          phone: true,
+          profile: { select: { fullName: true, dateOfBirth: true, kycStatus: true } },
+          addresses: { orderBy: { isDefault: "desc" as const }, take: 1 },
+        },
+      },
     };
   }
 
@@ -2195,6 +2971,13 @@ function formatIst(date: Date) {
 
 function formatInr(paise: number) {
   return `₹${(paise / 100).toLocaleString("en-IN")}`;
+}
+
+function optionalPaise(value: unknown, label: string) {
+  if (value == null || value === "") return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0) throw new BadRequestException(`${label} is invalid`);
+  return n;
 }
 
 function parseDateOfBirth(value?: string) {

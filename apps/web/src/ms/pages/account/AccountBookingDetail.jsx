@@ -366,6 +366,16 @@ export default function AccountBookingDetail() {
                 ) : null}
               </div>
             </div>
+            {booking.doorstepPickup || booking.doorstepDrop ? (
+              <div className="bkd-journey" style={{ marginTop: 12 }}>
+                {booking.doorstepPickup ? (
+                  <p>Doorstep pickup{booking.pickupAddress ? `: ${booking.pickupAddress}` : ""}{booking.pickupFeePaise ? ` · ${rupees(booking.pickupFeePaise)}` : ""}</p>
+                ) : null}
+                {booking.doorstepDrop ? (
+                  <p>Doorstep drop{booking.dropAddress ? `: ${booking.dropAddress}` : ""}{booking.dropFeePaise ? ` · ${rupees(booking.dropFeePaise)}` : ""}</p>
+                ) : null}
+              </div>
+            ) : null}
             {(booking.flightNumber || booking.terminal || booking.tourPackage) && (
               <dl className="bkd-facts">
                 {booking.tourPackage ? (

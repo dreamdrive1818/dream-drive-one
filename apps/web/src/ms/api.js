@@ -116,6 +116,7 @@ async function runFetch(path, rest, retriesOpt, method) {
     try {
       const res = await fetch(`${API}${path}`, {
         method,
+        cache: "no-store",
         headers: {
           ...(isForm ? {} : { "content-type": "application/json" }),
           ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),

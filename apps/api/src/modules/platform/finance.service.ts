@@ -13,7 +13,7 @@ const REPORT_KINDS = ["revenue", "bookings", "deposits", "partners", "gst", "mis
 export type ReportKind = (typeof REPORT_KINDS)[number];
 
 const CITY_MANAGER_KINDS = new Set<ReportKind>(["revenue", "bookings", "deposits", "gst"]);
-const REVENUE_KINDS = ["TOKEN", "BALANCE", "EXTRA", "PENALTY"] as const;
+const REVENUE_KINDS = ["TOKEN", "BALANCE", "WALLET", "EXTRA", "PENALTY"] as const;
 const CLOSED = ["CANCELLED", "NO_SHOW", "DRAFT"] as const;
 
 const BOOKING_SELECT = {

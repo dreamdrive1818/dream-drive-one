@@ -1,4 +1,5 @@
 import {
+  cacheGeneration,
   cacheKey,
   clearGets,
   getInflight,
@@ -23,7 +24,10 @@ export function getToken() {
 }
 
 export function setToken(token) {
-  if (token) localStorage.setItem("dd_token", token);
+  if (token) {
+    if (localStorage.getItem("dd_token") !== token) clearGets();
+    localStorage.setItem("dd_token", token);
+  }
   else {
     localStorage.removeItem("dd_token");
     clearGets();
@@ -80,39 +84,75 @@ export function prefetch(paths) {
   void Promise.all(paths.map((path) => api(path).catch(() => undefined)));
 }
 
-export async function api(path, options = {}) {
-  const { retries: retriesOpt, cache: cacheMode, ...rest } = options;
-  const method = String(rest.method || "GET").toUpperCase();
-  const useCache = cacheMode !== false && method === "GET";
-  const key = requestKey(path);
-  const ttl = ttlForPath(path);
+export function clearApiCache() {
+  clearGets();
+}
 
-  if (useCache) {
-    const cached = peekGet(key);
-    const pending = getInflight(key);
-    if (cached !== undefined && isFresh(key, ttl)) return cached;
-    if (cached !== undefined) {
-      if (!pending) {
-        const refresh = runFetch(path, rest, retriesOpt, method).then((data) => {
-          setGet(key, data);
-          return data;
-        });
-        setInflight(key, refresh);
-      }
-      return cached;
+function announce(type, detail) {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(type, { detail }));
+}
+
+export async function api(path, options = {}) {
+  const { retries: retriesOpt, cache: cacheMode, quiet, ...rest } = options;
+  const method = String(rest.method || "GET").toUpperCase();
+  const key = requestKey(path);
+
+  if (method === "GET") {
+    if (cacheMode !== false) {
+      const cached = peekGet(key);
+      if (cached !== undefined && isFresh(key, ttlForPath(path))) return cached;
+      const pending = getInflight(key);
+      if (pending) return pending;
     }
-    if (pending) return pending;
+    const gen = cacheGeneration();
+    const request = runFetch(path, rest, retriesOpt, method).then((data) => {
+      setGet(key, data, gen);
+      return data;
+    });
+    if (cacheMode !== false) setInflight(key, request);
+    return request;
   }
 
-  const request = runFetch(path, rest, retriesOpt, method);
-  if (useCache) setInflight(key, request);
+  const silent = quiet || /\/bookings\/preview$/.test(path);
+  if (!silent) announce("dd-busy", 1);
   try {
-    const data = await request;
-    if (useCache) setGet(key, data);
-    else invalidateByPath(path);
+    const data = await runFetch(path, rest, retriesOpt, method);
+    if (invalidateByPath(path)) announce("dd-mutated", { path, method });
     return data;
   } catch (err) {
-    if (method !== "GET") invalidateByPath(path);
+    if (invalidateByPath(path)) announce("dd-mutated", { path, method, failed: true });
+    throw err;
+  } finally {
+    if (!silent) announce("dd-busy", -1);
+  }
+}
+
+/** Fetch a protected file through the same-origin proxy. */
+export async function apiBlob(path) {
+  const res = await fetch(`${apiBase()}${path}`, {
+    headers: {
+      ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
+      ...(getOpsCity() ? { "x-ops-city-id": getOpsCity() } : {}),
+      ...(getOpsBranch() ? { "x-ops-branch-id": getOpsBranch() } : {}),
+    },
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.message || "Could not open this file");
+  }
+  return res.blob();
+}
+
+export async function openPdf(path) {
+  const tab = window.open("", "_blank");
+  try {
+    const blob = await apiBlob(path);
+    const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+    if (tab) tab.location.href = url;
+    else window.open(url, "_blank");
+    setTimeout(() => URL.revokeObjectURL(url), 120_000);
+  } catch (err) {
+    tab?.close();
     throw err;
   }
 }
@@ -137,7 +177,8 @@ async function runFetch(path, rest, retriesOpt, method) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = new Error(data.message || data.error || res.statusText);
+        const message = Array.isArray(data.message) ? data.message.join(", ") : data.message;
+        const err = new Error(message || data.error || res.statusText || `Request failed (${res.status})`);
         err.status = res.status;
         err.data = data;
         throw err;
@@ -152,7 +193,7 @@ async function runFetch(path, rest, retriesOpt, method) {
   }
 
   if (isNetworkError(lastError)) {
-    const err = new Error("Can't reach the API. Keep npm run dev:api running, then refresh this page.");
+    const err = new Error("Can't reach the server. Check your connection and try again.");
     err.cause = lastError;
     throw err;
   }

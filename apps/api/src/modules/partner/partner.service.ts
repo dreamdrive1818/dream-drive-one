@@ -324,6 +324,86 @@ export class PartnerEngine {
     return { ok: true, partnerId, commission, penalty };
   }
 
+  /** Keep partner earning and commission in line with hire refunds after a trip has posted. */
+  async syncRefundLedger(bookingId: string) {
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { vehicle: true },
+    });
+    if (!booking?.vehicle?.partnerId) return { skipped: true, reason: "not a partner vehicle" };
+    const partnerId = booking.vehicle.partnerId;
+    const earning = await prisma.ledgerEntry.findFirst({
+      where: { bookingId: booking.id, type: "TRIP_EARNING" },
+      orderBy: { createdAt: "asc" },
+    });
+    if (!earning) return { skipped: true, reason: "trip not posted" };
+
+    const payments = await prisma.payment.findMany({
+      where: {
+        bookingId: booking.id,
+        kind: { in: ["TOKEN", "BALANCE", "WALLET", "EXTRA"] },
+        status: { in: ["SUCCESS", "PARTIALLY_REFUNDED", "REFUNDED"] },
+      },
+      include: { refunds: true },
+    });
+    const hireRefunded = payments.reduce(
+      (sum, payment) => sum + payment.refunds.reduce((inner, row) => inner + row.amountPaise, 0),
+      0
+    );
+    const targetGross = Math.max(0, earning.amountPaise - hireRefunded);
+
+    let percentBps = booking.commissionPercentBps;
+    let flatPaise = booking.commissionFlatPaise;
+    if (percentBps == null || flatPaise == null) {
+      const frozen = await freezeBookingCommission(booking.id);
+      percentBps = frozen?.percentBps ?? 0;
+      flatPaise = frozen?.flatPaise ?? 0;
+    }
+    const targetCommission = computeCommissionPaise(targetGross, percentBps ?? 0, flatPaise ?? 0);
+
+    const adjustments = await prisma.ledgerEntry.findMany({
+      where: { bookingId: booking.id, type: "ADJUSTMENT" },
+    });
+    const grossAdj = adjustments
+      .filter((row) => (row.note || "").startsWith(`refund-gross:${booking.id}`))
+      .reduce((sum, row) => sum + row.amountPaise, 0);
+    const commissionAdj = adjustments
+      .filter((row) => (row.note || "").startsWith(`refund-commission:${booking.id}`))
+      .reduce((sum, row) => sum + row.amountPaise, 0);
+    const commissionRows = await prisma.ledgerEntry.findMany({
+      where: { bookingId: booking.id, type: "COMMISSION" },
+    });
+    const postedCommission = -commissionRows.reduce((sum, row) => sum + row.amountPaise, 0);
+    const currentGross = earning.amountPaise + grossAdj;
+    const currentCommission = postedCommission - commissionAdj;
+    const deltaGross = targetGross - currentGross;
+    const deltaCommissionBack = currentCommission - targetCommission;
+
+    if (deltaGross) {
+      await prisma.ledgerEntry.create({
+        data: {
+          partnerId,
+          bookingId: booking.id,
+          type: "ADJUSTMENT",
+          amountPaise: deltaGross,
+          note: `refund-gross:${booking.id} hire refund on ${booking.publicId}`,
+        },
+      });
+    }
+    if (deltaCommissionBack) {
+      await prisma.ledgerEntry.create({
+        data: {
+          partnerId,
+          bookingId: booking.id,
+          type: "ADJUSTMENT",
+          amountPaise: deltaCommissionBack,
+          note: `refund-commission:${booking.id} commission after refund on ${booking.publicId}`,
+        },
+      });
+    }
+    return { ok: true, partnerId, targetGross, targetCommission, hireRefunded };
+  }
+
   async generate(partnerId: string, periodStart: string, periodEnd: string, proposedBy?: string) {
     if (!partnerId) throw new BadRequestException("partnerId required");
     await this.require(partnerId);

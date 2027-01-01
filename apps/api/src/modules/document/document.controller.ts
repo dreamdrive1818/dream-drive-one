@@ -25,6 +25,7 @@ import {
   currentUser,
   isStaff,
   requireRoles,
+  requireStaff,
 } from "../../lib/auth";
 import { assertKycMime, KYC_MAX_BYTES } from "../../lib/kyc";
 
@@ -96,6 +97,35 @@ export class DocumentController {
   @Get("v1/admin/kyc")
   adminList(@Req() req: Request, @Query("status") status?: KycStatus) {
     return this.docs.adminList(requireRoles(req, ...this.docs.kycViewRoles()), status);
+  }
+
+  @Get("v1/admin/bookings/:id/kyc")
+  async bookingKyc(@Req() req: Request, @Param("id") id: string) {
+    await this.docs.assertBookingScope(requireStaff(req), id);
+    return this.docs.bookingKyc(id);
+  }
+
+  @Post("v1/admin/bookings/:id/kyc")
+  async staffUploadKyc(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body()
+    body: {
+      documents?: { kind: string; url: string; publicId?: string; mimeType?: string; bytes?: number }[];
+      dlExpiresOn?: string | null;
+      notes?: string;
+    }
+  ) {
+    const actor = requireRoles(req, ...this.docs.kycViewRoles());
+    await this.docs.assertBookingScope(actor, id);
+    return this.docs.staffUploadKyc(actor.id, id, body ?? {});
+  }
+
+  @Post("v1/admin/bookings/:id/kyc/link")
+  async linkBookingKyc(@Req() req: Request, @Param("id") id: string) {
+    const actor = requireRoles(req, ...this.docs.kycViewRoles());
+    await this.docs.assertBookingScope(actor, id);
+    return this.docs.linkBookingKyc(actor.id, id);
   }
 
   @Post("v1/admin/kyc/:id/review")

@@ -35,6 +35,8 @@ import {
   formatInr,
   defaultSearchDates,
   localDateYmd,
+  addHoursIso,
+  tripHourCount,
 } from "../fleetSearch";
 import {
   lookupPickup,
@@ -291,7 +293,15 @@ export default function Search() {
   }
 
   function handleFromLocalChange(local) {
-    setFilters({ from: datetimeLocalToIso(local) });
+    const from = datetimeLocalToIso(local);
+    const hours = tripHourCount(filters.from, filters.to);
+    const keep = hours === 12 || hours === 24 ? hours : 0;
+    setFilters(keep && from ? { from, to: addHoursIso(from, keep) } : { from });
+  }
+
+  function chooseDuration(hours) {
+    if (!filters.from) return;
+    setFilters({ to: addHoursIso(filters.from, hours) });
   }
 
   function handleToLocalChange(local) {
@@ -582,6 +592,19 @@ export default function Search() {
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="fleet-search-extras" role="group" aria-label="Trip length">
+            {[12, 24].map((hours) => (
+              <button
+                key={hours}
+                type="button"
+                className={`fleet-search-extra${tripHourCount(filters.from, filters.to) === hours ? " is-on" : ""}`}
+                onClick={() => chooseDuration(hours)}
+              >
+                {hours} hours
+              </button>
+            ))}
           </div>
 
           <button

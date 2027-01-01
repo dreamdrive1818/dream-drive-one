@@ -1,11 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { dateOnly, label, rupees } from "../lib/format";
 import Modal from "./Modal";
 
-function rupees(paise) {
-  return `₹${((paise || 0) / 100).toLocaleString("en-IN")}`;
+function noteText(n) {
+  const p = n?.payload || {};
+  if (p.note) return p.note;
+  if (p.notes) return p.notes;
+  if (p.fullName) return `Name changed to ${p.fullName}`;
+  if (p.phone) return `Phone changed to ${p.phone}`;
+  return n?.note || n?.body || label(String(n?.action || "").replace(/\./g, "_"));
 }
 
 export default function CustomerDetailsModal({ open, userId, onClose }) {
@@ -34,59 +41,72 @@ export default function CustomerDetailsModal({ open, userId, onClose }) {
     };
   }, [open, userId]);
 
+  const kyc = data?.documents?.kyc || data?.kyc || [];
+  const notes = data?.notes || [];
+
   return (
     <Modal open={open} title="Customer details" onClose={onClose} wide>
       {busy && !data ? <p className="muted">Loading…</p> : null}
       {error ? <p className="err">{error}</p> : null}
       {data ? (
         <div className="stack">
-          <div className="grid">
-            <div>
-              <h4 style={{ margin: "0 0 4px" }}>{data.fullName || data.profile?.fullName || "—"}</h4>
-              <p className="muted" style={{ margin: 0 }}>{data.email}</p>
-              <p className="muted" style={{ margin: 0 }}>{data.phone || "No phone"}</p>
-            </div>
-            <div>
-              <p className="muted" style={{ margin: 0 }}>KYC</p>
-              <strong>{data.kycStatus || data.profile?.kycStatus || "—"}</strong>
-            </div>
-            <div>
-              <p className="muted" style={{ margin: 0 }}>Wallet</p>
-              <strong>{rupees(data.wallet?.balancePaise ?? data.walletBalancePaise)}</strong>
-            </div>
+          <div className="dd-facts">
+            <div><span>Name</span><b>{data.fullName || "—"}</b></div>
+            <div><span>Email</span><b>{data.email}</b></div>
+            <div><span>Phone</span><b>{data.phone || "Not added"}</b></div>
+            <div><span>Date of birth</span><b>{data.dateOfBirth ? dateOnly(data.dateOfBirth) : "Not added"}</b></div>
+            <div><span>KYC</span><b>{label(data.kycStatus)}</b></div>
+            <div><span>Wallet</span><b>{rupees(data.wallet?.balancePaise)}</b></div>
           </div>
           {(data.addresses || []).length > 0 && (
             <div>
-              <h4>Addresses</h4>
-              {(data.addresses || []).map((a) => (
+              <h4 className="dd-subhead">Address</h4>
+              {data.addresses.map((a) => (
                 <p key={a.id || a.line1} className="muted">
-                  {[a.line1, a.line2, a.city, a.state, a.pincode].filter(Boolean).join(", ")}
+                  {[a.line1, a.line2, a.city, a.state, a.zip].filter(Boolean).join(", ")}
                 </p>
               ))}
             </div>
           )}
-          {(data.notes || data.adminNotes || []).length > 0 && (
+          {(data.bookings || []).length > 0 && (
             <div>
-              <h4>Notes</h4>
-              {(data.notes || data.adminNotes || []).slice(0, 5).map((n) => (
-                <p key={n.id || n.createdAt} className="muted">
-                  {n.note || n.body || String(n)}
-                </p>
-              ))}
+              <h4 className="dd-subhead">Recent bookings</h4>
+              <div className="dd-list">
+                {data.bookings.slice(0, 5).map((b) => (
+                  <Link key={b.id} href={`/bookings/${b.id}`} className="dd-list-row" onClick={onClose}>
+                    <b>{b.publicId}</b>
+                    <span className="muted">{dateOnly(b.startsAt)}</span>
+                    <span className={`status-pill status-${b.status}`}>{label(b.status)}</span>
+                  </Link>
+                ))}
+              </div>
             </div>
           )}
-          {(data.kyc || data.kycCases || []).length > 0 && (
+          {kyc.length > 0 && (
             <div>
-              <h4>KYC cases</h4>
-              {(data.kyc || data.kycCases || []).slice(0, 3).map((k) => (
+              <h4 className="dd-subhead">KYC cases</h4>
+              {kyc.slice(0, 3).map((k) => (
                 <p key={k.id} className="muted">
-                  {k.status}
+                  {label(k.status)}
                   {k.aadhaarLast4 ? ` · ID ****${k.aadhaarLast4}` : ""}
                   {k.booking?.publicId ? ` · ${k.booking.publicId}` : ""}
                 </p>
               ))}
             </div>
           )}
+          {notes.length > 0 && (
+            <div>
+              <h4 className="dd-subhead">Notes</h4>
+              {notes.slice(0, 5).map((n) => (
+                <p key={n.id || n.createdAt} className="muted">
+                  {noteText(n)} <span>· {dateOnly(n.createdAt)}</span>
+                </p>
+              ))}
+            </div>
+          )}
+          <div className="row dd-modal-foot">
+            <Link href={`/customers/${userId}`} className="btn ghost" onClick={onClose}>Open full profile</Link>
+          </div>
         </div>
       ) : null}
     </Modal>

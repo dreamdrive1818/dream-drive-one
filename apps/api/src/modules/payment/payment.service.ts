@@ -1,8 +1,10 @@
 import {
   BadGatewayException,
   BadRequestException,
+  Inject,
   Injectable,
   NotFoundException,
+  forwardRef,
 } from "@nestjs/common";
 import { createHmac } from "crypto";
 import { PaymentKind } from "@prisma/client";
@@ -11,20 +13,38 @@ import { invalidateUserBookings } from "../../lib/cache";
 import { internalFetch, serviceUrls } from "../../lib/http";
 import { buildInvoicePdf } from "./invoice-pdf";
 import type { AuthUser } from "../../lib/auth";
-import { bookingScopeWhere } from "../../lib/vehicle-rules";
+import { bookingInScope, bookingScopeWhere } from "../../lib/vehicle-rules";
 import { allocateInvoiceNumber } from "../../lib/invoice-series";
 import { tokenDuePaise } from "../../lib/token";
 import { BookingEngine } from "../booking/booking.service";
+import { PartnerEngine } from "../partner/partner.service";
 
 /** Dream-Drive operates from Karnataka. */
 const SUPPLIER_STATE = "KA";
 
 /** GST rate as a fraction (18%). */
 const GST_RATE = 0.18;
+const HIRE_REFUND_KINDS: PaymentKind[] = ["TOKEN", "BALANCE", "WALLET", "EXTRA"];
+const ALL_REFUND_KINDS: PaymentKind[] = ["TOKEN", "BALANCE", "WALLET", "EXTRA", "PENALTY", "DEPOSIT"];
+const REFUND_KIND_ORDER: PaymentKind[] = ["TOKEN", "BALANCE", "WALLET", "EXTRA", "PENALTY", "DEPOSIT"];
+
+export type BookingRefundInput = {
+  mode?: "policy" | "full" | "custom" | "none";
+  amountPaise?: number;
+  includeDeposit?: boolean;
+  kinds?: PaymentKind[];
+  paymentId?: string;
+  reason?: string;
+  cancel?: boolean;
+};
 
 @Injectable()
 export class PaymentEngine {
-  constructor(private readonly bookings: BookingEngine) {}
+  constructor(
+    @Inject(forwardRef(() => BookingEngine))
+    private readonly bookings: BookingEngine,
+    private readonly partners: PartnerEngine
+  ) {}
 
   mockMode() {
     return !this.razorpayKey() || process.env.PAYMENTS_MOCK === "true";
@@ -524,6 +544,7 @@ export class PaymentEngine {
             startsAt: true,
             endsAt: true,
             amountPaise: true,
+            user: { select: { email: true, profile: { select: { fullName: true } } } },
           },
         },
       },
@@ -616,21 +637,38 @@ export class PaymentEngine {
 
   // ─── Admin: offline ─────────────────────────────────
 
-  async offline(actorId: string, body: { bookingId: string; amountPaise: number; kind?: PaymentKind }) {
+  async offline(
+    actorId: string,
+    body: { bookingId: string; amountPaise: number; kind?: PaymentKind; method?: string; reference?: string }
+  ) {
     const booking = await prisma.booking.findFirst({
-      where: { OR: [{ id: body.bookingId }, { publicId: body.bookingId }] },
+      where: { OR: [{ id: String(body.bookingId || "").trim() }, { publicId: String(body.bookingId || "").trim() }] },
     });
     if (!booking) throw new NotFoundException("Booking not found");
+    if (["CANCELLED", "NO_SHOW"].includes(booking.status)) {
+      throw new BadRequestException("Cannot record a payment on a closed booking");
+    }
+    const amountPaise = Number(body.amountPaise);
+    if (!Number.isInteger(amountPaise) || amountPaise <= 0) {
+      throw new BadRequestException("Enter a payment amount greater than zero");
+    }
+    const kind = body.kind ?? "TOKEN";
+    if (!["TOKEN", "BALANCE", "DEPOSIT", "EXTRA", "PENALTY"].includes(kind)) {
+      throw new BadRequestException("Choose a valid payment type");
+    }
+    const method = String(body.method || "CASH").trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 20) || "CASH";
+    const reference = String(body.reference || "").trim().slice(0, 80);
     const payment = await prisma.payment.create({
       data: {
         bookingId: booking.id,
-        kind: body.kind ?? "TOKEN",
+        kind,
         status: "SUCCESS",
-        amountPaise: body.amountPaise,
-        razorpayOrderId: `offline_${Date.now()}`,
+        amountPaise,
+        razorpayOrderId: `offline_${Date.now()}_${method}_${Math.random().toString(36).slice(2, 7)}`,
+        attempts: { create: { payload: { offline: true, method, reference, actorId } } },
       },
     });
-    await this.afterSuccess(payment.id);
+    await this.afterSuccess(payment.id, `${kind} payment (${method}${reference ? ` ${reference}` : ""})`);
     await prisma.auditLog.create({
       data: {
         actorId,
@@ -645,8 +683,11 @@ export class PaymentEngine {
 
   // ─── Admin: refund (with Razorpay API) ──────────────
 
-  async refund(id: string, amountPaise?: number) {
-    const payment = await prisma.payment.findUnique({ where: { id } });
+  async refund(id: string, amountPaise?: number, meta?: { actorId?: string; reason?: string }) {
+    const payment = await prisma.payment.findUnique({
+      where: { id },
+      include: { booking: { select: { id: true, userId: true, publicId: true } } },
+    });
     if (!payment) throw new NotFoundException("Payment not found");
     if (payment.status !== "SUCCESS" && payment.status !== "PARTIALLY_REFUNDED") {
       throw new BadRequestException("Only SUCCESS or PARTIALLY_REFUNDED payments can be refunded");
@@ -665,9 +706,11 @@ export class PaymentEngine {
     let razorpayRefundId: string | undefined;
     if (
       !this.mockMode() &&
+      payment.kind !== "WALLET" &&
       payment.razorpayPaymentId &&
       !payment.razorpayPaymentId.startsWith("pay_mock_") &&
-      !payment.razorpayOrderId?.startsWith("offline_")
+      !payment.razorpayOrderId?.startsWith("offline_") &&
+      !payment.razorpayOrderId?.startsWith("wallet_")
     ) {
       try {
         const res = await fetch(
@@ -700,7 +743,238 @@ export class PaymentEngine {
       where: { id },
       data: { status: full ? "REFUNDED" : "PARTIALLY_REFUNDED" },
     });
+    await this.afterRefund(payment, amount, meta?.actorId, meta?.reason);
     return refund;
+  }
+
+  async assertBookingScope(user: AuthUser, bookingId: string) {
+    const booking = await prisma.booking.findFirst({
+      where: { OR: [{ id: bookingId }, { publicId: bookingId }] },
+      select: {
+        id: true,
+        pickupBranchId: true,
+        pickupBranch: { select: { cityId: true } },
+      },
+    });
+    if (!booking || !bookingInScope(user, booking)) throw new NotFoundException("Booking not found");
+    return booking.id;
+  }
+
+  async refundPreview(bookingId: string, user?: AuthUser) {
+    const id = user ? await this.assertBookingScope(user, bookingId) : bookingId;
+    const booking = await prisma.booking.findFirst({
+      where: { OR: [{ id }, { publicId: id }] },
+      include: { payments: { include: { refunds: true }, orderBy: { createdAt: "asc" } } },
+    });
+    if (!booking) throw new NotFoundException("Booking not found");
+    const policy = this.bookings.previewCancelPolicy(booking.rentalType, booking.startsAt);
+    const payments = booking.payments
+      .filter((payment) => payment.status === "SUCCESS" || payment.status === "PARTIALLY_REFUNDED" || payment.status === "REFUNDED")
+      .map((payment) => {
+        const refundedPaise = payment.refunds.reduce((sum, row) => sum + row.amountPaise, 0);
+        return {
+          id: payment.id,
+          kind: payment.kind,
+          status: payment.status,
+          amountPaise: payment.amountPaise,
+          refundedPaise,
+          refundablePaise: Math.max(0, payment.amountPaise - refundedPaise),
+        };
+      });
+    const paidPaise = payments.reduce((sum, row) => sum + row.amountPaise, 0);
+    const refundedPaise = payments.reduce((sum, row) => sum + row.refundedPaise, 0);
+    const hireRefundablePaise = payments
+      .filter((row) => HIRE_REFUND_KINDS.includes(row.kind))
+      .reduce((sum, row) => sum + row.refundablePaise, 0);
+    const depositRefundablePaise = payments
+      .filter((row) => row.kind === "DEPOSIT")
+      .reduce((sum, row) => sum + row.refundablePaise, 0);
+    const policyBase = payments
+      .filter((row) => ["TOKEN", "BALANCE", "WALLET"].includes(row.kind))
+      .reduce((sum, row) => sum + Math.min(row.refundablePaise, Math.round((row.amountPaise * policy.refundPct) / 100)), 0);
+    return {
+      bookingId: booking.id,
+      publicId: booking.publicId,
+      status: booking.status,
+      policyPct: policy.refundPct,
+      policyHoursBefore: Math.round(policy.hoursBefore * 10) / 10,
+      policyRefundPaise: policyBase,
+      paidPaise,
+      refundedPaise,
+      refundablePaise: payments.reduce((sum, row) => sum + row.refundablePaise, 0),
+      hireRefundablePaise,
+      depositRefundablePaise,
+      payments,
+    };
+  }
+
+  async refundBooking(actor: AuthUser, bookingId: string, input: BookingRefundInput) {
+    const id = await this.assertBookingScope(actor, bookingId);
+    const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking) throw new NotFoundException("Booking not found");
+    if (input.cancel && booking.status === "COMPLETED") {
+      throw new BadRequestException("Completed trips stay completed. Issue a refund without cancelling.");
+    }
+    const preview = await this.refundPreview(id);
+    const reason = input.reason?.trim() || (input.cancel ? "admin cancel refund" : "admin refund");
+    const mode = input.mode || (input.amountPaise != null ? "custom" : "full");
+    const slices = this.planBookingRefund(preview, { ...input, mode });
+    let refundPaise = 0;
+    const refunds = [];
+    for (const slice of slices) {
+      refunds.push(await this.refund(slice.paymentId, slice.amountPaise, { actorId: actor.id, reason }));
+      refundPaise += slice.amountPaise;
+    }
+    if (mode !== "none" && !slices.length && !input.cancel) {
+      throw new BadRequestException("Nothing left to refund on this booking");
+    }
+    let cancelled = null;
+    if (input.cancel) {
+      cancelled = await this.bookings.adminCancel(id, reason, actor.id, {
+        refundPaise,
+        refundPct: mode === "policy" ? preview.policyPct : refundPaise > 0 ? 100 : 0,
+      });
+    }
+    await this.partners.syncRefundLedger(id);
+    await invalidateUserBookings(booking.userId);
+    const fresh = await this.bookings.get(id);
+    return {
+      ...fresh,
+      refundPaise,
+      refundPct: mode === "policy" ? preview.policyPct : undefined,
+      refunds,
+      cancelled: Boolean(cancelled),
+    };
+  }
+
+  async policyRefund(bookingId: string, refundPct: number) {
+    const preview = await this.refundPreview(bookingId);
+    const slices = this.planBookingRefund(preview, {
+      mode: "policy",
+      includeDeposit: false,
+      reason: "cancellation policy",
+    }, refundPct);
+    let total = 0;
+    for (const slice of slices) {
+      await this.refund(slice.paymentId, slice.amountPaise, { reason: "cancellation policy" });
+      total += slice.amountPaise;
+    }
+    return { refundPaise: total };
+  }
+
+  private planBookingRefund(
+    preview: Awaited<ReturnType<PaymentEngine["refundPreview"]>>,
+    input: BookingRefundInput,
+    policyPct = preview.policyPct
+  ) {
+    if (input.mode === "none") return [] as { paymentId: string; amountPaise: number }[];
+    const kinds = new Set<PaymentKind>(
+      input.kinds?.length
+        ? input.kinds
+        : input.paymentId
+          ? ALL_REFUND_KINDS
+          : input.includeDeposit
+            ? ALL_REFUND_KINDS
+            : [...HIRE_REFUND_KINDS, "PENALTY"]
+    );
+    let rows = preview.payments.filter((row) => row.refundablePaise > 0 && kinds.has(row.kind));
+    if (input.paymentId) rows = rows.filter((row) => row.id === input.paymentId);
+    rows = [...rows].sort(
+      (a, b) => REFUND_KIND_ORDER.indexOf(a.kind) - REFUND_KIND_ORDER.indexOf(b.kind)
+    );
+
+    if (input.mode === "policy") {
+      return rows
+        .filter((row) => ["TOKEN", "BALANCE", "WALLET"].includes(row.kind) || (input.includeDeposit && row.kind === "DEPOSIT"))
+        .map((row) => ({
+          paymentId: row.id,
+          amountPaise:
+            row.kind === "DEPOSIT"
+              ? row.refundablePaise
+              : Math.min(row.refundablePaise, Math.round((row.amountPaise * policyPct) / 100)),
+        }))
+        .filter((row) => row.amountPaise > 0);
+    }
+
+    if (input.mode === "full") {
+      return rows.map((row) => ({ paymentId: row.id, amountPaise: row.refundablePaise }));
+    }
+
+    let left = Math.round(Number(input.amountPaise));
+    if (!Number.isFinite(left) || left <= 0) {
+      throw new BadRequestException("Enter the refund amount");
+    }
+    const max = rows.reduce((sum, row) => sum + row.refundablePaise, 0);
+    if (left > max) throw new BadRequestException("Refund amount is more than the refundable balance");
+    const slices: { paymentId: string; amountPaise: number }[] = [];
+    for (const row of rows) {
+      if (left <= 0) break;
+      const take = Math.min(left, row.refundablePaise);
+      if (take > 0) slices.push({ paymentId: row.id, amountPaise: take });
+      left -= take;
+    }
+    return slices;
+  }
+
+  private async afterRefund(
+    payment: { id: string; bookingId: string; kind: PaymentKind; booking: { userId: string; publicId: string } },
+    amountPaise: number,
+    actorId?: string,
+    reason?: string
+  ) {
+    if (payment.kind === "WALLET") {
+      const wallet = await prisma.wallet.upsert({
+        where: { userId: payment.booking.userId },
+        create: { userId: payment.booking.userId, balancePaise: 0 },
+        update: {},
+      });
+      await prisma.$transaction([
+        prisma.wallet.update({
+          where: { id: wallet.id },
+          data: { balancePaise: { increment: amountPaise } },
+        }),
+        prisma.walletTxn.create({
+          data: {
+            walletId: wallet.id,
+            amountPaise,
+            reason: reason?.trim() || `Wallet refund ${payment.booking.publicId}`,
+          },
+        }),
+      ]);
+    }
+    if (payment.kind === "DEPOSIT") {
+      const deposits = await prisma.payment.findMany({
+        where: {
+          bookingId: payment.bookingId,
+          kind: "DEPOSIT",
+          status: { in: ["SUCCESS", "PARTIALLY_REFUNDED", "REFUNDED"] },
+        },
+        include: { refunds: true },
+      });
+      const remaining = deposits.reduce((sum, row) => {
+        const refunded = row.refunds.reduce((inner, refund) => inner + refund.amountPaise, 0);
+        return sum + Math.max(0, row.amountPaise - refunded);
+      }, 0);
+      if (remaining <= 0) {
+        await prisma.securityDeposit.updateMany({
+          where: { bookingId: payment.bookingId },
+          data: { held: false, released: true },
+        });
+      }
+    }
+    await this.partners.syncRefundLedger(payment.bookingId);
+    await invalidateUserBookings(payment.booking.userId);
+    if (actorId) {
+      await prisma.auditLog.create({
+        data: {
+          actorId,
+          action: "payment.refund",
+          entity: "Payment",
+          entityId: payment.id,
+          payload: { bookingId: payment.bookingId, amountPaise, reason: reason || null },
+        },
+      }).catch(() => undefined);
+    }
   }
 
   // ─── Admin: deposit ─────────────────────────────────
@@ -989,7 +1263,7 @@ export class PaymentEngine {
     }
 
     const web = (process.env.WEB_ORIGIN || process.env.WEB_URL || "http://localhost:3000").replace(/\/$/, "");
-    await internalFetch(serviceUrls().notification, "/internal/notify", {
+    void internalFetch(serviceUrls().notification, "/internal/notify", {
       method: "POST",
       body: JSON.stringify({
         template: "payment_receipt",
@@ -1010,7 +1284,7 @@ export class PaymentEngine {
     const invoice = await this.invoiceForUser(userId, invoiceId, staff);
     return {
       filename: `${invoice.number}.pdf`,
-      buffer: buildInvoicePdf({
+      buffer: await buildInvoicePdf({
         number: invoice.number,
         createdAt: invoice.createdAt,
         amountPaise: invoice.amountPaise,
@@ -1022,7 +1296,13 @@ export class PaymentEngine {
         customerState: invoice.customerState,
         gstin: invoice.series?.gstin,
         lines: invoice.lines,
-        booking: invoice.booking,
+        booking: invoice.booking
+          ? {
+              ...invoice.booking,
+              customerName: invoice.booking.user?.profile?.fullName || null,
+              customerEmail: invoice.booking.user?.email || null,
+            }
+          : invoice.booking,
       }),
     };
   }

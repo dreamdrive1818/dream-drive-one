@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import type { Request } from "express";
 import { PlatformEngine } from "./platform.service";
+import { adminAlerts } from "./admin-alerts";
 import { assertInternal, currentUser, isStaff, requireRoles, requireStaff } from "../../lib/auth";
 import { onBookingCompleted } from "../../lib/loyalty-referral";
 
@@ -383,5 +384,10 @@ export class PlatformController {
   dashboard(@Req() req: Request, @Query("from") from?: string, @Query("to") to?: string) {
     const user = requireStaff(req);
     return this.platform.dashboard(user, { from, to });
+  }
+
+  @Get("v1/admin/alerts")
+  alerts(@Req() req: Request) {
+    return adminAlerts(requireStaff(req));
   }
 }

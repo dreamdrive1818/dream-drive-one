@@ -1,5 +1,6 @@
 const store = new Map();
 const inflight = new Map();
+let generation = 0;
 
 export function cacheKey(...parts) {
   return parts.map((part) => (part == null ? "" : String(part))).join("|");
@@ -8,11 +9,10 @@ export function cacheKey(...parts) {
 export function ttlForPath(path) {
   const p = String(path || "").split("?")[0];
   if (p === "/v1/me") return 90_000;
-  if (p === "/v1/me/bookings" || p === "/v1/me/dashboard") return 45_000;
   if (p.startsWith("/v1/public/cities") || p.startsWith("/v1/admin/cities") || p.startsWith("/v1/admin/branches")) {
-    return 120_000;
+    return 60_000;
   }
-  if (p.startsWith("/v1/admin/partners") || p.startsWith("/v1/admin/car-models")) return 45_000;
+  if (p.startsWith("/v1/admin/partners") || p.startsWith("/v1/admin/car-models")) return 30_000;
   if (
     p.startsWith("/v1/public/search") ||
     p.startsWith("/v1/public/catalog-config") ||
@@ -21,10 +21,11 @@ export function ttlForPath(path) {
   ) {
     return 45_000;
   }
-  if (p.startsWith("/v1/admin/bookings")) return 18_000;
-  if (p.startsWith("/v1/admin/vehicles")) return 20_000;
-  if (p.startsWith("/v1/admin/dashboard")) return 30_000;
-  return 20_000;
+  return 8_000;
+}
+
+export function cacheGeneration() {
+  return generation;
 }
 
 export function peekGet(key) {
@@ -37,7 +38,8 @@ export function isFresh(key, ttl) {
   return Date.now() - row.at < ttl;
 }
 
-export function setGet(key, data) {
+export function setGet(key, data, gen = generation) {
+  if (gen !== generation) return;
   store.set(key, { at: Date.now(), data });
 }
 
@@ -47,35 +49,28 @@ export function getInflight(key) {
 
 export function setInflight(key, promise) {
   inflight.set(key, promise);
-  promise.finally(() => {
+  const done = () => {
     if (inflight.get(key) === promise) inflight.delete(key);
-  });
+  };
+  promise.then(done, done);
 }
 
 export function clearGets() {
+  generation += 1;
   store.clear();
   inflight.clear();
 }
 
-function relatedPrefixes(path) {
-  const p = String(path || "");
-  if (/\/v1\/auth\//i.test(p)) return [];
-  const out = [p.split("?")[0]];
-  if (/booking/i.test(p)) out.push("/v1/admin/bookings", "/v1/me/bookings", "/v1/me/dashboard", "/v1/admin/dashboard");
-  if (/vehicle|car-model|pricing|catalog/i.test(p)) {
-    out.push("/v1/admin/vehicles", "/v1/admin/car-models", "/v1/public/search", "/v1/public/home");
-  }
-  if (/cities|branch/i.test(p)) {
-    out.push("/v1/admin/cities", "/v1/admin/branches", "/v1/public/cities");
-  }
-  if (/getaway/i.test(p)) out.push("/v1/admin/cms/getaways", "/v1/public/home");
-  if (p === "/v1/me" || p.startsWith("/v1/me?")) out.push("/v1/me", "/v1/me/dashboard");
-  return [...new Set(out)];
-}
-
+/** Any write can affect several sections, so drop every cached read except the session. */
 export function invalidateByPath(path) {
-  const prefixes = relatedPrefixes(path);
+  const p = String(path || "");
+  if (/\/v1\/auth\//i.test(p) || /\/bookings\/preview$/.test(p)) return false;
+  const keepMe = !/^\/v1\/me(\?|$)/.test(p) && !/staff/i.test(p);
+  generation += 1;
+  inflight.clear();
   for (const key of [...store.keys()]) {
-    if (prefixes.some((prefix) => key.includes(prefix))) store.delete(key);
+    if (keepMe && key.endsWith("|/v1/me")) continue;
+    store.delete(key);
   }
+  return true;
 }

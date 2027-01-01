@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { api, peekApi } from "../../lib/api";
+import { dateTime, label, rupees } from "../../lib/format";
+import { useCan } from "../../lib/use-roles";
 import CustomerDetailsModal from "../../components/CustomerDetailsModal";
+import NewBookingModal from "../../components/NewBookingModal";
 
 function currentMonth() {
   const d = new Date();
@@ -47,49 +51,34 @@ const STATUSES = [
   "NO_SHOW",
 ];
 
-const RENTAL_TYPES = [
-  "SELF_DRIVE",
-  "WITH_DRIVER_LOCAL",
-  "WITH_DRIVER_INTERCITY",
-  "AIRPORT",
-  "OUTSTATION",
-  "ONE_WAY",
-];
-
-function rupees(paise) {
-  return `₹${((paise || 0) / 100).toLocaleString("en-IN")}`;
-}
-
 function customerName(user) {
   return user?.profile?.fullName?.trim() || "";
 }
 
 function StatusPill({ status }) {
   if (!status) return "—";
-  return <span className={`status-pill status-${status}`}>{String(status).replace(/_/g, " ")}</span>;
+  return <span className={`status-pill status-${status}`}>{label(status)}</span>;
+}
+
+function KycHint({ booking }) {
+  if (booking.rentalType !== "SELF_DRIVE" || !["AWAITING_KYC", "AWAITING_PAYMENT"].includes(booking.status)) return null;
+  const k = booking.kycCase?.status;
+  return <div className={`dd-hint${k === "SUBMITTED" ? " warn-text" : ""}`}>KYC: {k ? label(k) : "Not uploaded"}</div>;
 }
 
 export default function BookingsPage() {
+  const router = useRouter();
+  const can = useCan();
+  const canCreate = can("SALES", "SUPPORT", "CITY_MANAGER");
   const [rows, setRows] = useState([]);
-  const [cars, setCars] = useState([]);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
-  const [showCreate, setShowCreate] = useState(false);
+  const [create, setCreate] = useState("");
   const [month, setMonth] = useState(currentMonth);
   const [calendar, setCalendar] = useState(null);
   const [onDate, setOnDate] = useState("");
-  const [form, setForm] = useState({
-    customerName: "",
-    customerEmail: "customer@dreamdrive.test",
-    carModelId: "",
-    rentalType: "SELF_DRIVE",
-    startsAt: "",
-    endsAt: "",
-    comped: false,
-    notes: "",
-  });
-  const [busy, setBusy] = useState(false);
+  const reqId = useRef(0);
   const [loading, setLoading] = useState(true);
   const [loadingCal, setLoadingCal] = useState(true);
   const [page, setPage] = useState(1);
@@ -128,10 +117,11 @@ export default function BookingsPage() {
     } else {
       setLoading(true);
     }
+    const mine = ++reqId.current;
     api(path)
-      .then((res) => applyBookings(res, nextPage))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .then((res) => mine === reqId.current && applyBookings(res, nextPage))
+      .catch((e) => mine === reqId.current && setError(e.message))
+      .finally(() => mine === reqId.current && setLoading(false));
   }
 
   function loadCalendar(m = month) {
@@ -150,7 +140,9 @@ export default function BookingsPage() {
   }
 
   useEffect(() => {
-    api("/v1/admin/car-models").then(setCars).catch(() => undefined);
+    const params = new URLSearchParams(window.location.search);
+    if (STATUSES.includes(params.get("status"))) setStatus(params.get("status"));
+    if (params.get("new")) setCreate(params.get("new") === "offline" ? "offline" : "online");
     const phone = window.matchMedia("(max-width: 960px)");
     function apply(mobile) {
       if (mobile) {
@@ -170,8 +162,48 @@ export default function BookingsPage() {
   }, []);
 
   useEffect(() => {
+    function onAlert(e) {
+      const url = new URL(e.detail, window.location.origin);
+      const next = url.searchParams.get("status");
+      if (url.pathname !== "/bookings" || !next || !STATUSES.includes(next)) return;
+      setOnDate("");
+      setPage(1);
+      setStatus(next);
+    }
+    window.addEventListener("dd-alert-link", onAlert);
+    return () => window.removeEventListener("dd-alert-link", onAlert);
+  }, []);
+
+  useEffect(() => {
     load(page);
   }, [status, onDate, page]);
+
+  useEffect(() => {
+    let timer;
+    function onMutated(event) {
+      if (event.detail?.failed || /uploads/i.test(event.detail?.path || "")) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        load(page);
+        loadCalendar(month);
+      }, 200);
+    }
+    window.addEventListener("dd-mutated", onMutated);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("dd-mutated", onMutated);
+    };
+  }, [page, status, q, onDate, month]);
+
+  const firstSearch = useRef(true);
+  useEffect(() => {
+    if (firstSearch.current) {
+      firstSearch.current = false;
+      return undefined;
+    }
+    const t = setTimeout(() => (page !== 1 ? setPage(1) : load(1)), 350);
+    return () => clearTimeout(t);
+  }, [q]);
 
   useEffect(() => {
     loadCalendar(month);
@@ -209,42 +241,28 @@ export default function BookingsPage() {
     } catch { /* ignore */ }
   }
 
-  async function createBooking(e) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const created = await api("/v1/admin/bookings", {
-        method: "POST",
-        body: {
-          customerEmail: form.customerEmail,
-          customerName: form.customerName || undefined,
-          carModelId: form.carModelId,
-          rentalType: form.rentalType,
-          startsAt: new Date(form.startsAt).toISOString(),
-          endsAt: new Date(form.endsAt).toISOString(),
-          notes: form.notes || undefined,
-          comped: form.comped,
-        },
-      });
-      setShowCreate(false);
-      window.location.href = `/bookings/${created.id}`;
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <div>
-      <h2>Bookings</h2>
+      <div className="page-head">
+        <div>
+          <h2>Bookings</h2>
+          <p className="muted">Track every trip from payment to return.</p>
+        </div>
+        {canCreate ? (
+          <div className="row">
+            <button type="button" className="ghost" onClick={() => setCreate("offline")}>+ Offline booking</button>
+            <button type="button" onClick={() => setCreate("online")}>+ New booking</button>
+          </div>
+        ) : null}
+      </div>
       {error && <p className="err">{error}</p>}
 
       <div className="bookings-toolbar">
         <div>
           <div className="row" style={{ marginBottom: 16 }}>
             <select
+              aria-label="Filter by status"
+              style={{ maxWidth: 200 }}
               value={status}
               onChange={(e) => {
                 setPage(1);
@@ -252,7 +270,7 @@ export default function BookingsPage() {
               }}
             >
               {STATUSES.map((s) => (
-                <option key={s || "all"} value={s}>{s || "All statuses"}</option>
+                <option key={s || "all"} value={s}>{s ? label(s) : "All statuses"}</option>
               ))}
             </select>
             <input
@@ -276,9 +294,6 @@ export default function BookingsPage() {
               }}
             >
               Search
-            </button>
-            <button type="button" onClick={() => setShowCreate((v) => !v)}>
-              {showCreate ? "Close" : "Create booking"}
             </button>
             <div className="view-toggle" role="group" aria-label="Layout">
               <button
@@ -316,88 +331,6 @@ export default function BookingsPage() {
             </div>
           )}
 
-          {showCreate && (
-            <form className="card" onSubmit={createBooking} style={{ marginBottom: 16 }}>
-              <h3>Create on behalf of customer</h3>
-              <div className="row">
-                <label>
-                  Customer name
-                  <input
-                    value={form.customerName}
-                    onChange={(e) => setForm({ ...form, customerName: e.target.value })}
-                    placeholder="Full name"
-                  />
-                </label>
-                <label>
-                  Customer email
-                  <input
-                    value={form.customerEmail}
-                    onChange={(e) => setForm({ ...form, customerEmail: e.target.value })}
-                    required
-                  />
-                </label>
-                <label>
-                  Car
-                  <select
-                    value={form.carModelId}
-                    onChange={(e) => setForm({ ...form, carModelId: e.target.value })}
-                    required
-                  >
-                    <option value="">Select</option>
-                    {cars.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Rental type
-                  <select
-                    value={form.rentalType}
-                    onChange={(e) => setForm({ ...form, rentalType: e.target.value })}
-                  >
-                    {RENTAL_TYPES.map((t) => (
-                      <option key={t} value={t}>{t}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div className="row">
-                <label>
-                  Starts
-                  <input
-                    type="datetime-local"
-                    value={form.startsAt}
-                    onChange={(e) => setForm({ ...form, startsAt: e.target.value })}
-                    required
-                  />
-                </label>
-                <label>
-                  Ends
-                  <input
-                    type="datetime-local"
-                    value={form.endsAt}
-                    onChange={(e) => setForm({ ...form, endsAt: e.target.value })}
-                    required
-                  />
-                </label>
-                <label>
-                  Notes
-                  <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-                </label>
-              </div>
-              <label className="row">
-                <input
-                  type="checkbox"
-                  checked={form.comped}
-                  onChange={(e) => setForm({ ...form, comped: e.target.checked })}
-                  style={{ width: "auto" }}
-                />
-                Comp token (skip payment)
-              </label>
-              <button type="submit" disabled={busy}>{busy ? "Creating…" : "Create"}</button>
-            </form>
-          )}
-
           {view === "grid" ? (
             <div className="booking-grid">
               {loading ? (
@@ -419,9 +352,10 @@ export default function BookingsPage() {
                       <p className="booking-card-name">{customerName(b.user) || "—"}</p>
                       <p className="muted">{b.user?.email || ""}</p>
                       <p>{b.carModel?.name || "—"}</p>
-                      <p className="muted">{b.rentalType.replace(/_/g, " ")}</p>
+                      <p className="muted">{label(b.rentalType)}</p>
+                      <KycHint booking={b} />
                       <div className="row" style={{ justifyContent: "space-between", margin: "8px 0 0" }}>
-                        <span className="muted">{new Date(b.startsAt).toLocaleString("en-IN")}</span>
+                        <span className="muted">{dateTime(b.startsAt)}</span>
                         <span>{rupees(b.amountPaise)}</span>
                       </div>
                     </Link>
@@ -470,20 +404,20 @@ export default function BookingsPage() {
                     ))
                   ) : rows.length ? (
                     rows.map((b) => (
-                      <tr key={b.id}>
-                        <td><Link href={`/bookings/${b.id}`}>{b.publicId}</Link></td>
+                      <tr key={b.id} className="is-clickable" onClick={() => router.push(`/bookings/${b.id}`)}>
+                        <td><Link href={`/bookings/${b.id}`} className="dd-id">{b.publicId}</Link></td>
                         <td>
                           <div>{customerName(b.user) || "—"}</div>
-                          <div className="muted">{b.user?.email || ""}</div>
+                          <div className="muted">{b.user?.phone || b.user?.email || ""}</div>
                         </td>
                         <td>{b.carModel?.name || "—"}</td>
-                        <td>{b.rentalType}</td>
-                        <td>{new Date(b.startsAt).toLocaleString("en-IN")}</td>
+                        <td>{label(b.rentalType)}</td>
+                        <td>{dateTime(b.startsAt)}</td>
                         <td>{rupees(b.amountPaise)}</td>
-                        <td><StatusPill status={b.status} /></td>
+                        <td><StatusPill status={b.status} /><KycHint booking={b} /></td>
                         <td>
                           {b.user?.id ? (
-                            <button type="button" className="ghost" onClick={() => setCustomerId(b.user.id)}>
+                            <button type="button" className="ghost sm" onClick={(e) => { e.stopPropagation(); setCustomerId(b.user.id); }}>
                               Customer
                             </button>
                           ) : null}
@@ -586,6 +520,15 @@ export default function BookingsPage() {
         </div>
       </div>
 
+      <NewBookingModal
+        open={Boolean(create)}
+        offline={create === "offline"}
+        onClose={() => setCreate("")}
+        onCreated={(b) => {
+          setCreate("");
+          router.push(`/bookings/${b.id}`);
+        }}
+      />
       <CustomerDetailsModal
         open={Boolean(customerId)}
         userId={customerId}
