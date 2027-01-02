@@ -28,9 +28,9 @@
 .login-theme { position: absolute; top: 16px; right: 16px; }
 .topbar-email { margin-left: 4px; }
 .nav-search { margin-top: 6px; font-size: 13px; padding: 7px 10px; }
-aside nav { margin-top: 10px; }
-aside nav a { font-size: 14px; }
-aside nav a.active { box-shadow: inset 2px 0 0 var(--accent); }
+.shell > aside nav { margin-top: 10px; }
+.shell > aside nav a { font-size: 14px; }
+.shell > aside nav a.active { box-shadow: inset 2px 0 0 var(--accent); }
 .nav-badge {
   margin-left: auto;
   min-width: 20px;
@@ -185,13 +185,13 @@ a.dd-list-row:hover { background: rgba(62, 224, 164, 0.05); }
 .dd-quote div span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 
 /* Booking detail */
-.bd-page { max-width: 1120px; }
+.bd-page { max-width: none; }
 .bd-hero-status p.muted { margin: 2px 0; }
 .bd-busy { display: inline-flex; align-items: center; gap: 6px; }
 .bd-next { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 16px; border-radius: 14px; border: 1px solid rgba(62, 224, 164, 0.35); background: rgba(62, 224, 164, 0.07); }
 .bd-next p { margin: 3px 0 0; }
-button.bd-step { width: 100%; height: 100%; color: var(--text); text-align: left; font-weight: 500; align-content: start; }
-button.bd-step:hover { border-color: var(--accent); }
+button.bd-step { width: 100%; height: 100%; color: var(--text); text-align: left; font-weight: 500; align-content: start; cursor: pointer; }
+button.bd-step:hover { border-color: var(--accent); transform: none; }
 .bd-tabs { background: var(--surface); scroll-margin-top: 8px; }
 .bd-tab { position: relative; padding: 9px 12px; }
 .bd-tab:hover { transform: none; }
@@ -284,6 +284,7 @@ button.bd-step:hover { border-color: var(--accent); }
   .menu-btn span { display: none; }
   .bd-tabs { flex-wrap: nowrap; overflow-x: auto; }
   .bd-tab { flex: 0 0 auto; }
+  .dd-side-body .dd-form-grid { grid-template-columns: 1fr; }
 }
 
 /* Fleet cards */

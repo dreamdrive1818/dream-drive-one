@@ -548,27 +548,7 @@ export default function BookingDetailPage() {
     >
     <div className="bd-page">
       <header className="bd-hero">
-        <div className="bd-hero-top">
-          <Link href="/bookings" className="bd-back">← All bookings</Link>
-          <div className="row">
-            {busy ? <span className="bd-busy muted"><i className="dd-spinner" /> Saving…</span> : null}
-            {canEdit ? (
-              <button type="button" className="ghost sm" onClick={() => setTab("overview", true)}>Edit booking</button>
-            ) : null}
-            {canEdit && !closed ? (
-              <button type="button" className="ghost sm" onClick={() => setTab("payments", true)}>Payment received</button>
-            ) : null}
-            {canEdit && !closed ? (
-              <button type="button" className="ghost sm" disabled={Boolean(busy)} onClick={sendInvite}>Send online link</button>
-            ) : null}
-            {canStatus ? (
-              <button type="button" className="ghost sm" onClick={() => setTab("status", true)}>Change status</button>
-            ) : null}
-            {canRefund && refundablePaise > 0 ? (
-              <button type="button" className="ghost sm" onClick={() => setRefundAsk({ cancel: false })}>Refund</button>
-            ) : null}
-          </div>
-        </div>
+        {busy ? <p className="bd-busy muted"><i className="dd-spinner" /> Saving…</p> : null}
         <div className="bd-hero-main">
           <div className="bd-hero-copy">
             <p className="bd-kicker">{staffCreated ? "Staff booking" : "Online booking"}</p>
@@ -579,7 +559,7 @@ export default function BookingDetailPage() {
               <button type="button" className="bd-inline-edit" onClick={() => setTab(canEdit ? "overview" : "trip", true)}>{label(booking.rentalType)}</button>
             </p>
             <p className="bd-when muted">
-              <button type="button" className="bd-inline-edit" onClick={() => setTab(canEdit ? "overview" : "trip", true)}>
+              <button type="button" className="bd-inline-edit" onClick={() => setTab("trip", true)}>
                 {dateTime(booking.startsAt)} → {dateTime(booking.endsAt)}
                 {booking.pickupBranch?.name ? ` · ${booking.pickupBranch.name}` : ""}
                 {booking.pickupBranch?.city?.name ? `, ${booking.pickupBranch.city.name}` : ""}
@@ -619,17 +599,7 @@ export default function BookingDetailPage() {
 
       {error && <p className="err bd-error">{error}</p>}
 
-      {nextAction ? (
-        <div className="bd-next">
-          <div>
-            <b>{nextAction.title}</b>
-            <p className="muted">{nextAction.text}</p>
-          </div>
-          <button type="button" onClick={() => setTab(nextAction.tab, true)}>{nextAction.cta}</button>
-        </div>
-      ) : null}
-
-      <BookingTaskPanel booking={booking} onOpen={(t) => setTab(t, true)} />
+      <BookingTaskPanel booking={booking} activeTab={tab} onOpen={(t) => setTab(t, true)} />
 
       <nav className="bd-tabs" aria-label="Booking sections" ref={tabsRef}>
         {TABS.map((t) => (
@@ -647,7 +617,6 @@ export default function BookingDetailPage() {
               <h3>Booking details</h3>
               <p className="muted bd-section-lead">{canEdit && !closed ? "Edit the trip, amounts, pickup, drop, and notes here. Customer and payments have their own tabs." : canEdit && closed ? "This booking is closed. Notes and flight number can still be updated." : "You can view this booking. Sales or support can edit the details."}</p>
             </div>
-            {canEdit ? <button type="button" className="ghost" onClick={() => setTab("customer", true)}>Edit customer</button> : null}
           </div>
           <fieldset disabled={!canEdit} className="dd-fieldset">
             <div className="dd-form-grid">
@@ -723,27 +692,8 @@ export default function BookingDetailPage() {
               <button type="button" disabled={Boolean(busy) || (closed && notes === (booking.notes || "") && flightNumber === (booking.flightNumber || ""))} onClick={saveBookingDetails}>
                 {busy === "patch" ? "Saving…" : "Save booking details"}
               </button>
-              <button type="button" className="ghost" onClick={() => setTab("payments", true)}>Edit payments</button>
-              <button type="button" className="ghost" onClick={() => setTab("assign", true)}>Edit vehicle</button>
             </div>
           ) : null}
-          <div className="bd-overview-grid">
-            {[
-              ["customer", "Customer", "Edit contact and essentials"],
-              ["payments", "Payments", pay.due ? `${rupees(pay.due)} due · edit` : "Fully paid · edit"],
-              ["kyc", "KYC", booking.kycCase ? label(booking.kycCase.status) : self ? "Not uploaded" : "Optional"],
-              ["agreement", "Agreement", current ? (isSigned(current) ? "Signed" : label(current.status)) : "Not created"],
-              ["assign", "Assign", booking.vehicle?.registration || "No vehicle"],
-              ["trip", "Trip", "Dates, extras and extensions"],
-              ["handover", "Handover", "Inspect and return"],
-              ["status", "Status", label(booking.status)],
-            ].map(([t, title, hint]) => (
-              <button key={t} type="button" className="bd-jump" onClick={() => setTab(t)}>
-                <strong>{title}</strong>
-                <span className="muted">{hint}</span>
-              </button>
-            ))}
-          </div>
         </div>
       )}
 

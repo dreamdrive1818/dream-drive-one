@@ -95,9 +95,9 @@ function OfflineModal({ onClose, onDone }) {
         </>
       }
     >
-      <label>Booking ID<input value={bookingId} onChange={(e) => setBookingId(e.target.value)} placeholder="Booking ID starting with DD" autoFocus /></label>
-      <label>Amount received (₹)<input type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
       <div className="dd-form-grid">
+        <label className="span-2">Booking ID<input value={bookingId} onChange={(e) => setBookingId(e.target.value)} placeholder="Booking ID starting with DD" autoFocus /></label>
+        <label>Amount received (₹)<input type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
         <label>
           Payment type
           <select value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -110,8 +110,8 @@ function OfflineModal({ onClose, onDone }) {
             {PAY_METHODS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
           </select>
         </label>
+        <label>Reference (optional)<input value={reference} onChange={(e) => setReference(e.target.value)} /></label>
       </div>
-      <label>Reference (optional)<input value={reference} onChange={(e) => setReference(e.target.value)} /></label>
     </SidePanel>
   );
 }

@@ -34,7 +34,11 @@ export function bookingChecklist(booking) {
   return steps;
 }
 
-export default function BookingTaskPanel({ booking, onOpen }) {
+function stepIsActive(item, activeTab) {
+  return Boolean(activeTab) && item.tab === activeTab;
+}
+
+export default function BookingTaskPanel({ booking, onOpen, activeTab, panelRef }) {
   const checklist = useMemo(() => bookingChecklist(booking), [booking]);
   if (!booking) return null;
   const closed = ["CANCELLED", "NO_SHOW"].includes(booking.status);
@@ -43,7 +47,7 @@ export default function BookingTaskPanel({ booking, onOpen }) {
   const progress = checklist.length ? Math.round((doneCount / checklist.length) * 100) : 0;
 
   return (
-    <section className="bd-progress card">
+    <section className="bd-progress card" ref={panelRef}>
       <div className="bd-progress-top">
         <div>
           <p className="bd-kicker">Trip checklist</p>
@@ -59,19 +63,24 @@ export default function BookingTaskPanel({ booking, onOpen }) {
         </div>
       </div>
       <ol className="bd-steps">
-        {checklist.map((item, i) => (
-          <li key={item.label}>
-            <button
-              type="button"
-              className={`bd-step${item.ok ? " is-done" : ""}${item === nextStep ? " is-next" : ""}`}
-              onClick={() => onOpen?.(item.tab)}
-            >
-              <span className="bd-step-index">{item.ok ? "✓" : i + 1}</span>
-              <span className="bd-step-label">{item.label}</span>
-              <span className="bd-step-detail">{item.detail}</span>
-            </button>
-          </li>
-        ))}
+        {checklist.map((item, i) => {
+          const active = stepIsActive(item, activeTab);
+          return (
+            <li key={item.label}>
+              <button
+                type="button"
+                className={`bd-step${item.ok ? " is-done" : ""}${item === nextStep ? " is-next" : ""}${active ? " is-active" : ""}`}
+                aria-current={active ? "step" : undefined}
+                title={`Open ${item.label}`}
+                onClick={() => onOpen?.(item.tab)}
+              >
+                <span className="bd-step-index">{item.ok ? "✓" : i + 1}</span>
+                <span className="bd-step-label">{item.label}</span>
+                <span className="bd-step-detail">{item.detail}</span>
+              </button>
+            </li>
+          );
+        })}
       </ol>
     </section>
   );

@@ -120,7 +120,7 @@ a { color: inherit; text-decoration: none; }
   min-height: 100dvh;
   overflow: hidden;
 }
-aside {
+.shell > aside {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -131,8 +131,8 @@ aside {
   background: var(--sidebar);
   grid-area: aside;
 }
-aside h1 { margin: 0; font-size: 18px; letter-spacing: 0.04em; }
-aside nav {
+.shell > aside h1 { margin: 0; font-size: 18px; letter-spacing: 0.04em; }
+.shell > aside nav {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -144,13 +144,13 @@ aside nav {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
-aside nav::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.shell > aside nav::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .ico {
   display: inline-block;
   flex: 0 0 auto;
   vertical-align: middle;
 }
-aside nav a {
+.shell > aside nav a {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -158,10 +158,10 @@ aside nav a {
   border-radius: 8px;
   color: var(--muted);
 }
-aside nav a .ico { opacity: 0.78; }
-aside nav a.active .ico,
-aside nav a:hover .ico { opacity: 1; color: var(--accent); }
-aside nav a.active, aside nav a:hover { background: var(--panel); color: var(--text); }
+.shell > aside nav a .ico { opacity: 0.78; }
+.shell > aside nav a.active .ico,
+.shell > aside nav a:hover .ico { opacity: 1; color: var(--accent); }
+.shell > aside nav a.active, .shell > aside nav a:hover { background: var(--panel); color: var(--text); }
 .nav-cat-label {
   display: inline-flex;
   align-items: center;
@@ -254,8 +254,8 @@ aside nav a.active, aside nav a:hover { background: var(--panel); color: var(--t
   border-top: 0;
   padding-top: 6px;
 }
-aside nav .nav-cat.is-active,
-aside nav .nav-group.is-active .nav-cat {
+.shell > aside nav .nav-cat.is-active,
+.shell > aside nav .nav-group.is-active .nav-cat {
   color: var(--accent);
   background: transparent;
 }
@@ -315,7 +315,7 @@ main::-webkit-scrollbar { display: none; width: 0; height: 0; }
   gap: 8px;
   flex: 0 0 auto;
 }
-aside a.aside-foot.active {
+.shell > aside a.aside-foot.active {
   border-color: var(--accent);
   color: var(--text);
 }
@@ -423,18 +423,18 @@ a.card.card-metric:hover .card-metric-ico {
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); }
 button, .btn { background: var(--accent); color: var(--btn-on-accent); border: 0; border-radius: 8px; padding: 8px 12px; font-weight: 700; cursor: pointer; }
-aside nav .nav-cat {
+.shell > aside nav .nav-cat {
   background: transparent;
   color: var(--nav-muted);
   border: 0;
   box-shadow: none;
 }
-aside nav .nav-cat:hover {
+.shell > aside nav .nav-cat:hover {
   background: transparent;
   color: var(--text);
 }
-aside nav .nav-cat.is-active,
-aside nav .nav-cat.is-active:hover {
+.shell > aside nav .nav-cat.is-active,
+.shell > aside nav .nav-cat.is-active:hover {
   background: transparent;
   color: var(--accent);
 }
@@ -1018,7 +1018,7 @@ label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); margin-bo
     background: var(--overlay);
   }
   .shell.is-nav-open .aside-backdrop { display: block; }
-  aside {
+  .shell > aside {
     position: fixed;
     top: 0;
     left: 0;
@@ -1030,7 +1030,7 @@ label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); margin-bo
     transition: transform 0.2s ease;
     box-shadow: 8px 0 32px var(--shadow-soft);
   }
-  .shell.is-nav-open aside { transform: translateX(0); }
+  .shell.is-nav-open > aside { transform: translateX(0); }
   main { padding: 16px 12px 24px; }
   .tabs { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 4px; }
   .tabs button { flex: 0 0 auto; }
@@ -1230,22 +1230,25 @@ button.switch.is-on {
   right: 0;
   display: flex;
   flex-direction: column;
-  width: min(520px, 100%);
+  width: min(760px, 100%);
   height: 100%;
+  padding: 0;
+  overflow: hidden;
   background: var(--panel);
   border-left: 1px solid var(--line);
+  border-right: 0;
   box-shadow: -18px 0 48px var(--shadow);
   transform: translateX(100%);
   transition: transform 220ms ease;
 }
-.dd-side.is-wide { width: min(760px, 100%); }
+.dd-side.is-wide { width: min(1180px, calc(100vw - 28px)); }
 .dd-side.is-open { transform: translateX(0); }
 .dd-side-head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 12px;
+  gap: 12px 16px;
   align-items: center;
-  padding: 14px 16px;
+  padding: 16px 22px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
@@ -1282,16 +1285,19 @@ button.switch.is-on {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px;
+  padding: 20px 22px 28px;
 }
 .dd-side-body .card { box-shadow: none; }
 .dd-side-body form.card,
 .dd-side-body .card { margin: 0; }
-@media (max-width: 720px) {
+.dd-side-body .dd-form-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.dd-side-body .bd-page { max-width: none; width: 100%; }
+@media (max-width: 860px) {
   .dd-side,
   .dd-side.is-wide { width: 100%; }
   .dd-side-head { grid-template-columns: auto minmax(0, 1fr); }
   .dd-side-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .dd-side-body { padding: 16px; }
 }
 .dd-lightbox {
   display: flex;
@@ -1376,9 +1382,9 @@ button.switch.is-on {
 
 /* Booking detail — friendly task layout */
 .bd-page {
-  max-width: 980px;
+  max-width: none;
   display: grid;
-  gap: 14px;
+  gap: 16px;
   padding-bottom: 32px;
 }
 .bd-loading {
@@ -1536,7 +1542,7 @@ button.bd-stat:hover {
   margin: 16px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
   gap: 8px;
 }
 .bd-step {
@@ -1548,6 +1554,12 @@ button.bd-stat:hover {
   border: 1px solid var(--line);
   background: var(--fact);
   min-height: 78px;
+  cursor: pointer;
+}
+.bd-step.is-active {
+  border-color: var(--accent);
+  background: rgba(62, 224, 164, 0.12);
+  box-shadow: 0 0 0 1px rgba(62, 224, 164, 0.22);
 }
 .bd-step.is-done {
   border-color: rgba(62, 224, 164, 0.35);
@@ -1598,8 +1610,11 @@ button.bd-stat:hover {
 .bd-chip:disabled { opacity: 0.45; cursor: not-allowed; }
 .bd-tabs {
   display: flex;
+  flex-direction: row;
+  align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   padding: 4px;
   border-radius: 12px;
   background: var(--fact-strong);
@@ -1607,8 +1622,10 @@ button.bd-stat:hover {
   position: sticky;
   top: 0;
   z-index: 5;
+  scrollbar-width: thin;
 }
 .bd-tab {
+  flex: 0 0 auto;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -1617,6 +1634,7 @@ button.bd-stat:hover {
   font-size: 13px;
   font-weight: 650;
   cursor: pointer;
+  white-space: nowrap;
 }
 .bd-tab:hover { color: var(--text); background: var(--hover-wash); }
 .bd-tab.is-active {
@@ -1777,7 +1795,7 @@ tbody tr:hover {
   background: var(--accent);
   color: var(--btn-on-accent);
 }
-aside .guide-launch {
+.shell > aside .guide-launch {
   width: 100%;
 }
 .guide-launch.is-compact {

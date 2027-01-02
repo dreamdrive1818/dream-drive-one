@@ -25,13 +25,13 @@ const GUIDES = {
   ]),
   "/bookings/:id": page("Booking detail", "Run one trip from assign to return.", [
     step("Trip header", "Public id, guest, car, and live status sit at the top of the side panel.", `.dd-side .bd-hero, ${MAIN} .bd-hero, ${MAIN} h2`),
-    step("Checklist", "Each step shows what is done. Click a step to work on it.", `.dd-side .bd-progress, ${MAIN} .bd-progress`),
-    step("Task tabs", "Customer, payments, KYC approval, agreement, assignment and handover all happen here. A dot marks steps that still need attention.", `.dd-side .bd-tabs, .dd-side .tabs, ${MAIN} .bd-tabs, ${MAIN} .tabs`),
+    step("Checklist", "Click a checklist card to open that step: customer, payment, KYC, agreement, vehicle, handover, or return.", `.dd-side .bd-progress, ${MAIN} .bd-progress`),
+    step("Tabs", "Use the tabs below the checklist for Overview, Customer, Payments, KYC, Agreement, Assign, Trip, Handover, Status, and Timeline.", `.dd-side .bd-tabs, ${MAIN} .bd-tabs`),
     step("Current task", "Actions save instantly and the status updates on its own.", `.dd-side .bd-section, ${MAIN} .bd-section`),
     step("Edit anything", "Overview is editable: car, dates, branches, doorstep pickup or drop, amounts, flight and notes. Customer, payments, assign and extras each save on their own tab. Payments has Edit booking amounts, Payment received with cash, UPI, card, or bank, and Edit on counter payments.", `.dd-side .dd-side-actions, .dd-side .bd-hero, ${MAIN} .bd-hero, ${MAIN} .bd-section`),
     step("Status", "Follow the next-step button. Status usually moves on its own. Use Correct the status only for a mistake, and reopen a cancelled booking if needed.", `.dd-side .bd-status-flow, .dd-side .bd-section, ${MAIN} .bd-status-flow, ${MAIN} .bd-section`),
     step("Refunds", "Cancel with no refund, the policy, a full refund, or any custom amount. You can also refund later from Payments. Completed partner trips post the refund on the final ledger.", `.dd-side .bd-section, ${MAIN} .bd-section`),
-    step("Close the trip", "Record return inspection, settle damage, then the booking completes.", `.dd-side .bd-jump, .dd-side button, ${MAIN} .bd-jump, ${MAIN} button`),
+    step("Close the trip", "Record return inspection, settle damage, then the booking completes.", `.dd-side .bd-step, .dd-side button, ${MAIN} .bd-step, ${MAIN} button`),
   ]),
   "/fleet": page("Fleet", "Catalog cars and physical plates.", [
     step("Two views", "Car models are what customers book. Vehicles are plates, papers, and status.", `${MAIN} .fleet-switch, ${MAIN} .tabs`),
