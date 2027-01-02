@@ -6,6 +6,7 @@ import { agreementLabel, dateOnly, label } from "../../lib/format";
 import { notify } from "../../lib/toast";
 import { useCan } from "../../lib/use-roles";
 import AgreementActions, { AgreementPill } from "../../components/AgreementActions";
+import SidePanel from "../../components/SidePanel";
 
 const FILTERS = ["ALL", "DRAFT", "SENT", "SIGNED", "WAIVED", "VOID"];
 const RENTAL_TYPES = ["", "SELF_DRIVE", "WITH_DRIVER_LOCAL", "WITH_DRIVER_INTERCITY", "AIRPORT", "OUTSTATION", "SUBSCRIPTION"];
@@ -30,6 +31,8 @@ export default function AgreementsPage() {
     rentalType: "",
     active: true,
   });
+  const [showTemplate, setShowTemplate] = useState(false);
+  const [showGenerate, setShowGenerate] = useState(false);
 
   async function loadAgreements() {
     try {
@@ -98,6 +101,7 @@ export default function AgreementsPage() {
     act(`generate-${id}`, async () => {
       await api("/v1/agreements/generate", { method: "POST", body: { bookingId: id } });
       setBookingId("");
+      setShowGenerate(false);
     }, "Agreement draft created");
 
   const shown = status === "ALL" ? rows : rows.filter((r) => r.status === status);
@@ -109,6 +113,9 @@ export default function AgreementsPage() {
           <h2>Agreements</h2>
           <p className="muted">Create, send and track rental agreements. Drafts are created automatically after KYC approval.</p>
         </div>
+        {tab === "agreements" && can("SUPPORT", "SALES") ? (
+          <button type="button" onClick={() => setShowGenerate(true)}>Create for a booking</button>
+        ) : null}
       </div>
       {error && <p className="err">{error}</p>}
       <div className="tabs">
@@ -143,20 +150,33 @@ export default function AgreementsPage() {
             </div>
           ) : null}
           {can("SUPPORT", "SALES") ? (
-            <form className="card" style={{ marginBottom: 16 }} onSubmit={(e) => { e.preventDefault(); if (bookingId.trim()) generate(bookingId.trim()); }}>
-              <h3>Create agreement for a booking</h3>
-              <div className="row">
-                <input
-                  placeholder="Booking ID starting with DD"
-                  value={bookingId}
-                  onChange={(e) => setBookingId(e.target.value)}
-                  style={{ maxWidth: 320 }}
-                />
-                <button type="submit" disabled={Boolean(busy) || !bookingId.trim()}>
-                  {busy.startsWith("generate") ? "Creating…" : "Create"}
-                </button>
-              </div>
-            </form>
+            <SidePanel
+              open={showGenerate}
+              title="Create agreement"
+              subtitle="For a booking that already passed KYC"
+              busy={Boolean(busy)}
+              onClose={() => setShowGenerate(false)}
+              actions={
+                <>
+                  <button type="button" className="ghost" disabled={Boolean(busy)} onClick={() => setShowGenerate(false)}>Cancel</button>
+                  <button type="submit" form="agreement-generate-form" disabled={Boolean(busy) || !bookingId.trim()}>
+                    {String(busy).startsWith("generate") ? "Creating…" : "Create"}
+                  </button>
+                </>
+              }
+            >
+              <form id="agreement-generate-form" onSubmit={(e) => { e.preventDefault(); if (bookingId.trim()) generate(bookingId.trim()); }}>
+                <label>
+                  Booking ID
+                  <input
+                    placeholder="Booking ID starting with DD"
+                    value={bookingId}
+                    onChange={(e) => setBookingId(e.target.value)}
+                    autoFocus
+                  />
+                </label>
+              </form>
+            </SidePanel>
           ) : null}
           <div className="row dd-toolbar">
             <div className="dd-seg">
@@ -211,7 +231,44 @@ export default function AgreementsPage() {
       )}
 
       {tab === "templates" && (
-        <div className="grid" style={{ gridTemplateColumns: "1fr 1fr" }}>
+        <>
+          <div className="row" style={{ marginBottom: 12 }}>
+            <button type="button" onClick={() => { setForm({ id: "", name: "", html: "", cityId: "", rentalType: "", active: true }); setShowTemplate(true); }}>New template</button>
+          </div>
+          <SidePanel
+            open={showTemplate}
+            wide
+            title={form.id ? "Edit template" : "New template"}
+            subtitle="Agreement HTML"
+            onClose={() => { setShowTemplate(false); setForm({ id: "", name: "", html: "", cityId: "", rentalType: "", active: true }); }}
+            busy={Boolean(busy)}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowTemplate(false); setForm({ id: "", name: "", html: "", cityId: "", rentalType: "", active: true }); }}>Cancel</button>
+                <button
+                  type="button"
+                  disabled={Boolean(busy) || !form.name || !form.html}
+                  onClick={() =>
+                    act("save", async () => {
+                      const body = {
+                        name: form.name,
+                        html: form.html,
+                        cityId: form.cityId || null,
+                        rentalType: form.rentalType || null,
+                        active: form.active,
+                      };
+                      if (form.id) await api(`/v1/admin/agreement-templates/${form.id}`, { method: "PATCH", body });
+                      else await api("/v1/admin/agreement-templates", { method: "POST", body });
+                      setForm({ id: "", name: "", html: "", cityId: "", rentalType: "", active: true });
+                      setShowTemplate(false);
+                    })
+                  }
+                >
+                  Save
+                </button>
+              </>
+            }
+          >
           <div className="card">
             <h3>{form.id ? "Edit template" : "New template"}</h3>
             <label>
@@ -247,33 +304,8 @@ export default function AgreementsPage() {
                 placeholder="Use {{publicId}} {{customer}} {{vehicle}} {{registration}} {{startsAt}} {{endsAt}} {{amount}} {{deposit}} {{city}} {{state}} {{jurisdiction}}"
               />
             </label>
-            <div className="row">
-              <button
-                disabled={Boolean(busy) || !form.name || !form.html}
-                onClick={() =>
-                  act("save", async () => {
-                    const body = {
-                      name: form.name,
-                      html: form.html,
-                      cityId: form.cityId || null,
-                      rentalType: form.rentalType || null,
-                      active: form.active,
-                    };
-                    if (form.id) await api(`/v1/admin/agreement-templates/${form.id}`, { method: "PATCH", body });
-                    else await api("/v1/admin/agreement-templates", { method: "POST", body });
-                    setForm({ id: "", name: "", html: "", cityId: "", rentalType: "", active: true });
-                  })
-                }
-              >
-                Save
-              </button>
-              {form.id && (
-                <button className="ghost" onClick={() => setForm({ id: "", name: "", html: "", cityId: "", rentalType: "", active: true })}>
-                  Cancel
-                </button>
-              )}
-            </div>
           </div>
+          </SidePanel>
           <div className="card">
             <h3>Saved templates</h3>
             {templates.length === 0 && <p className="muted">None yet — generate uses the built-in default.</p>}
@@ -284,14 +316,14 @@ export default function AgreementsPage() {
                   {t.city?.name || "All cities"} · {t.rentalType ? label(t.rentalType) : "All products"} · {t.active ? "active" : "inactive"}
                 </p>
                 <div className="row">
-                  <button className="ghost" onClick={() => setForm({
+                  <button className="ghost" onClick={() => { setShowTemplate(true); setForm({
                     id: t.id,
                     name: t.name,
                     html: t.html,
                     cityId: t.cityId || "",
                     rentalType: t.rentalType || "",
                     active: t.active,
-                  })}>
+                  }); }}>
                     Edit
                   </button>
                   {t.active && (
@@ -306,7 +338,7 @@ export default function AgreementsPage() {
               </div>
             ))}
           </div>
-        </div>
+        </>
       )}
     </div>
   );

@@ -85,12 +85,7 @@ export default function BookingsPage() {
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
   const [customerId, setCustomerId] = useState("");
-  const [view, setView] = useState(() => {
-    if (typeof window === "undefined") return "grid";
-    if (window.matchMedia("(max-width: 960px)").matches) return "grid";
-    const saved = localStorage.getItem("dd_bookings_view");
-    return saved === "grid" || saved === "list" ? saved : "list";
-  });
+  const [view, setView] = useState("list");
   const pageSize = 100;
 
   function applyBookings(res, nextPage) {
@@ -359,19 +354,22 @@ export default function BookingsPage() {
                         <span>{rupees(b.amountPaise)}</span>
                       </div>
                     </Link>
-                    {b.user?.id ? (
-                      <button
-                        type="button"
-                        className="ghost"
-                        style={{ marginTop: 10 }}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          setCustomerId(b.user.id);
-                        }}
-                      >
-                        Customer details
-                      </button>
-                    ) : null}
+                    <div className="row" style={{ marginTop: 10 }}>
+                      <button type="button" className="ghost" onClick={() => router.push(`/bookings/${b.id}?tab=overview`)}>Edit</button>
+                      <button type="button" className="ghost" onClick={() => router.push(`/bookings/${b.id}?tab=payments`)}>Payment</button>
+                      {b.user?.id ? (
+                        <button
+                          type="button"
+                          className="ghost"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            setCustomerId(b.user.id);
+                          }}
+                        >
+                          Customer details
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                 ))
               ) : (
@@ -391,13 +389,14 @@ export default function BookingsPage() {
                     <th>Amount</th>
                     <th>Status</th>
                     <th></th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading ? (
-                    Array.from({ length: 8 }).map((_, i) => (
+                    Array.from({ length: 9 }).map((_, i) => (
                       <tr key={`skel-${i}`}>
-                        {Array.from({ length: 8 }).map((__, j) => (
+                        {Array.from({ length: 9 }).map((__, j) => (
                           <td key={j}><span className="skel" /></td>
                         ))}
                       </tr>
@@ -416,6 +415,12 @@ export default function BookingsPage() {
                         <td>{rupees(b.amountPaise)}</td>
                         <td><StatusPill status={b.status} /><KycHint booking={b} /></td>
                         <td>
+                          <div className="row">
+                            <button type="button" className="ghost sm" onClick={(e) => { e.stopPropagation(); router.push(`/bookings/${b.id}?tab=overview`); }}>Edit</button>
+                            <button type="button" className="ghost sm" onClick={(e) => { e.stopPropagation(); router.push(`/bookings/${b.id}?tab=payments`); }}>Payment</button>
+                          </div>
+                        </td>
+                        <td>
                           {b.user?.id ? (
                             <button type="button" className="ghost sm" onClick={(e) => { e.stopPropagation(); setCustomerId(b.user.id); }}>
                               Customer
@@ -426,7 +431,7 @@ export default function BookingsPage() {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={8} className="muted">No bookings</td>
+                      <td colSpan={9} className="muted">No bookings</td>
                     </tr>
                   )}
                 </tbody>

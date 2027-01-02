@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY = {
   carModelId: "",
@@ -27,6 +28,8 @@ export default function SubscriptionsPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [swap, setSwap] = useState({ id: "", vehicleId: "" });
+  const [showPlan, setShowPlan] = useState(false);
+  const [showSwap, setShowSwap] = useState(false);
 
   function load() {
     api("/v1/admin/subscriptions/plans").then(setPlans).catch((e) => setError(e.message));
@@ -53,6 +56,7 @@ export default function SubscriptionsPage() {
         },
       });
       setForm(EMPTY);
+      setShowPlan(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -97,6 +101,7 @@ export default function SubscriptionsPage() {
         body: { vehicleId: swap.vehicleId },
       });
       setSwap({ id: "", vehicleId: "" });
+      setShowSwap(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -121,7 +126,24 @@ export default function SubscriptionsPage() {
 
       {tab === "plans" && (
         <>
-          <form className="card" onSubmit={createPlan} style={{ marginBottom: 16 }}>
+          <div className="row" style={{ marginBottom: 12 }}>
+            <button type="button" onClick={() => { setForm(EMPTY); setShowPlan(true); }}>Create plan</button>
+          </div>
+          <SidePanel
+            open={showPlan}
+            wide
+            title="Create plan"
+            subtitle="Monthly subscription"
+            onClose={() => { setShowPlan(false); setForm(EMPTY); }}
+            busy={busy === "plan"}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowPlan(false); setForm(EMPTY); }}>Cancel</button>
+                <button type="submit" form="plan-form" disabled={busy === "plan"}>{busy === "plan" ? "Saving…" : "Create plan"}</button>
+              </>
+            }
+          >
+          <form id="plan-form" className="card" onSubmit={createPlan}>
             <h3>Create plan</h3>
             <div className="row">
               <label>
@@ -159,9 +181,9 @@ export default function SubscriptionsPage() {
                 <input type="checkbox" checked={form.swapAllowed} onChange={(e) => setForm({ ...form, swapAllowed: e.target.checked })} style={{ width: "auto" }} />
                 Swap allowed
               </label>
-              <button type="submit" disabled={busy === "plan"}>{busy === "plan" ? "Saving…" : "Create plan"}</button>
             </div>
           </form>
+          </SidePanel>
           <div className="card">
             <table>
               <thead>
@@ -199,7 +221,23 @@ export default function SubscriptionsPage() {
 
       {tab === "live" && (
         <>
-          <form className="card" onSubmit={swapVehicle} style={{ marginBottom: 16 }}>
+          <div className="row" style={{ marginBottom: 12 }}>
+            <button type="button" onClick={() => setShowSwap(true)}>Swap vehicle</button>
+          </div>
+          <SidePanel
+            open={showSwap}
+            title="Swap vehicle"
+            subtitle="Move an active subscription to another plate"
+            onClose={() => { setShowSwap(false); setSwap({ id: "", vehicleId: "" }); }}
+            busy={Boolean(busy)}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowSwap(false); setSwap({ id: "", vehicleId: "" }); }}>Cancel</button>
+                <button type="submit" form="swap-form" disabled={Boolean(busy)}>Swap</button>
+              </>
+            }
+          >
+          <form id="swap-form" className="card" onSubmit={swapVehicle}>
             <h3>Swap vehicle</h3>
             <div className="row">
               <label>
@@ -222,9 +260,9 @@ export default function SubscriptionsPage() {
                   ))}
                 </select>
               </label>
-              <button type="submit" disabled={busy === swap.id}>Swap</button>
             </div>
           </form>
+          </SidePanel>
           <div className="card">
             <table>
               <thead>

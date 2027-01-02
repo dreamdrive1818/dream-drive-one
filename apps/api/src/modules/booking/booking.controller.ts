@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   NotFoundException,
@@ -416,6 +417,23 @@ export class BookingController {
     const user = requireRoles(req, "SALES", "FLEET_OPS", "CITY_MANAGER", "SUPER_ADMIN");
     const override = user.roles.includes("SALES") || user.roles.includes("SUPER_ADMIN");
     return this.bookings.addBookingExtras(id, body.extras ?? [], override);
+  }
+
+  @Patch("v1/admin/bookings/:id/extras/:extraId")
+  updateExtra(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("extraId") extraId: string,
+    @Body() body: { label?: string; amountPaise?: number }
+  ) {
+    requireRoles(req, "SALES", "FLEET_OPS", "CITY_MANAGER", "SUPER_ADMIN");
+    return this.bookings.updateBookingExtra(id, extraId, body || {});
+  }
+
+  @Delete("v1/admin/bookings/:id/extras/:extraId")
+  deleteExtra(@Req() req: Request, @Param("id") id: string, @Param("extraId") extraId: string) {
+    requireRoles(req, "SALES", "FLEET_OPS", "CITY_MANAGER", "SUPER_ADMIN");
+    return this.bookings.deleteBookingExtra(id, extraId);
   }
 
   @Post("internal/bookings/:id/payment-captured")

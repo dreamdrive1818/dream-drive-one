@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 function rupees(paise) {
   return `₹${((Number(paise) || 0) / 100).toLocaleString("en-IN")}`;
@@ -20,6 +21,7 @@ export default function InspectionsPage() {
   const [q, setQ] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [open, setOpen] = useState(null);
 
   function load() {
     const params = new URLSearchParams();
@@ -107,7 +109,8 @@ export default function InspectionsPage() {
                 </td>
                 <td>{damageTotal ? rupees(damageTotal) : "—"}</td>
                 <td>{row.status}</td>
-                <td>
+                <td className="row">
+                  <button type="button" className="ghost" onClick={() => setOpen(row)}>View</button>
                   {row.type === "RETURN" && row.status === "OPEN" ? (
                     <button type="button" disabled={busy === row.id} onClick={() => closeInspection(row.id)}>
                       Close
@@ -123,6 +126,29 @@ export default function InspectionsPage() {
           })}
         </tbody>
       </table>
+      <SidePanel
+        open={Boolean(open)}
+        wide
+        title={open ? `${open.type} inspection` : "Inspection"}
+        subtitle={open?.booking?.publicId || open?.vehicle?.registration || "Photo log"}
+        onClose={() => setOpen(null)}
+        actions={open ? <Link className="btn ghost" href={`/bookings/${open.booking?.id || open.bookingId}`}>Open booking</Link> : null}
+      >
+        {open ? (
+          <div className="stack">
+            <p className="muted">{new Date(open.createdAt).toLocaleString("en-IN")} · {open.status}</p>
+            <p>Vehicle {open.vehicle?.registration || "—"} · {open.odometerKm} km · {fuelLabel(open)}</p>
+            <p>Damages {(open.damages || []).length ? rupees((open.damages || []).reduce((s, d) => s + (d.amountPaise || 0), 0)) : "none"}</p>
+            {(open.damages || []).map((d) => (
+              <p key={d.id || d.area} className="muted">{d.area || d.note || "Damage"} · {rupees(d.amountPaise)}</p>
+            ))}
+            {(open.photos || open.images || []).map((photo) => {
+              const src = typeof photo === "string" ? photo : photo.url;
+              return src ? <img key={src} src={src} alt="" style={{ width: 180, borderRadius: 8 }} /> : null;
+            })}
+          </div>
+        ) : null}
+      </SidePanel>
     </div>
   );
 }

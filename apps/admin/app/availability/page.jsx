@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 function currentMonth() {
   const d = new Date();
@@ -36,6 +37,7 @@ export default function AvailabilityPage() {
   });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showBlock, setShowBlock] = useState(false);
 
   function loadBase() {
     api("/v1/admin/catalog-settings").then(setSettings).catch((e) => setError(e.message));
@@ -109,6 +111,7 @@ export default function AvailabilityPage() {
         },
       });
       setForm({ ...form, startsAt: "", endsAt: "", reason: "maintenance" });
+      setShowBlock(false);
       loadBase();
       if (form.vehicleId === vehicleId) loadCalendar();
     } catch (err) {
@@ -282,7 +285,22 @@ export default function AvailabilityPage() {
         <button type="submit">Save settings</button>
       </form>
 
-      <form className="card" onSubmit={createBlock}>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <button type="button" onClick={() => setShowBlock(true)}>Block a date range</button>
+      </div>
+      <SidePanel
+        open={showBlock}
+        title="Block a date range"
+        subtitle="Keep search from selling this plate"
+        onClose={() => setShowBlock(false)}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={() => setShowBlock(false)}>Cancel</button>
+            <button type="submit" form="avail-block-form">Add block</button>
+          </>
+        }
+      >
+      <form id="avail-block-form" className="card" onSubmit={createBlock}>
         <h3>Block a date range</h3>
         <div className="row">
           <label>
@@ -309,8 +327,8 @@ export default function AvailabilityPage() {
             <input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
           </label>
         </div>
-        <button type="submit">Add block</button>
       </form>
+      </SidePanel>
 
       <div className="card">
         <h3>Current blocks</h3>

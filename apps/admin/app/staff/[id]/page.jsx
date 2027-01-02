@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { api } from "../../../lib/api";
+import SidePanel from "../../../components/SidePanel";
 import { generateStaffPassword, modulesForRoles, roleLabel } from "../../../lib/rbac";
 
 async function copyText(value) {
@@ -36,6 +37,7 @@ function initials(name, email) {
 
 export default function StaffProfilePage() {
   const { id } = useParams();
+  const router = useRouter();
   const [me, setMe] = useState(null);
   const [data, setData] = useState(null);
   const [cities, setCities] = useState([]);
@@ -149,15 +151,25 @@ export default function StaffProfilePage() {
     }
   }
 
-  if (!data && !error) return <p className="muted">Loading staff…</p>;
+  if (!data && !error) {
+    return (
+      <SidePanel open wide title="Staff" subtitle="Loading profile" onClose={() => router.push(canManageLocation ? "/staff" : "/")}>
+        <p className="muted">Loading staff…</p>
+      </SidePanel>
+    );
+  }
 
   const password = data?.issuedPassword || "";
 
   return (
+    <SidePanel
+      open
+      wide
+      title={data?.fullName || data?.email || "Staff"}
+      subtitle="Access, location, and activity"
+      onClose={() => router.push(canManageLocation ? "/staff" : "/")}
+    >
     <div className="staff-page">
-      <p className="muted">
-        <Link href={canManageLocation ? "/staff" : "/"}>{canManageLocation ? "← Staff" : "← Dashboard"}</Link>
-      </p>
       {error && <p className="err">{error}</p>}
       {ok && <p className="ok">{ok}</p>}
       {data && (
@@ -342,5 +354,6 @@ export default function StaffProfilePage() {
         </>
       )}
     </div>
+    </SidePanel>
   );
 }

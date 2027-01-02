@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { api } from "../../../lib/api";
 import { isStaff } from "../../../lib/rbac";
+import SidePanel from "../../../components/SidePanel";
 
 export default function CustomerDetailPage() {
   const { id } = useParams();
@@ -102,14 +103,24 @@ export default function CustomerDetailPage() {
     }
   }
 
-  if (!data && !error) return <p className="muted">Loading customer…</p>;
+  if (!data && !error) {
+    return (
+      <SidePanel open wide title="Customer" subtitle="Loading profile" onClose={() => router.push("/customers")}>
+        <p className="muted">Loading customer…</p>
+      </SidePanel>
+    );
+  }
 
   return (
+    <SidePanel
+      open
+      wide
+      title={data?.fullName || data?.email || "Customer"}
+      subtitle="Profile, wallet, KYC, and trips"
+      onClose={() => router.push("/customers")}
+    >
     <div>
-      <p className="muted">
-        <Link href="/customers">← Customers</Link>
-        {" · "}Read-only view — impersonation is not allowed
-      </p>
+      <p className="muted">Read-only view — impersonation is not allowed</p>
       <h2>{data?.fullName || data?.email}</h2>
       {error && <p className="err">{error}</p>}
       <div className="grid" style={{ marginBottom: 16 }}>
@@ -259,5 +270,6 @@ export default function CustomerDetailPage() {
         </table>
       </div>
     </div>
+    </SidePanel>
   );
 }

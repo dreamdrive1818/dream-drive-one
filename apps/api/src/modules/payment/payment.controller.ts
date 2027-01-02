@@ -4,6 +4,7 @@ import {
   Get,
   Headers,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -172,8 +173,18 @@ export class PaymentController {
     @Req() req: Request,
     @Body() body: { bookingId: string; amountPaise: number; kind?: PaymentKind; method?: string; reference?: string }
   ) {
-    const actor = requireRoles(req, "FINANCE", "BRANCH_MANAGER", "SUPER_ADMIN");
+    const actor = requireRoles(req, "SALES", "CITY_MANAGER", "FINANCE", "BRANCH_MANAGER", "SUPER_ADMIN");
     return this.payments.offline(actor.id, body);
+  }
+
+  @Patch("v1/admin/payments/:id")
+  updateOffline(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body() body: { amountPaise?: number; kind?: PaymentKind; method?: string; reference?: string }
+  ) {
+    const actor = requireRoles(req, "SALES", "CITY_MANAGER", "FINANCE", "BRANCH_MANAGER", "SUPER_ADMIN");
+    return this.payments.updateOffline(actor, id, body || {});
   }
 
   @Get("v1/admin/bookings/:id/refund-preview")

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY_CITY = { name: "", slug: "", state: "", active: true };
 const EMPTY_BRANCH = { cityId: "", name: "", address: "", active: true };
@@ -14,6 +15,8 @@ export default function CitiesPage() {
   const [branchForm, setBranchForm] = useState(EMPTY_BRANCH);
   const [editCity, setEditCity] = useState(null);
   const [editBranch, setEditBranch] = useState(null);
+  const [showCityForm, setShowCityForm] = useState(false);
+  const [showBranchForm, setShowBranchForm] = useState(false);
 
   const roles = me?.roles || [];
   const canCreateCity = roles.includes("SUPER_ADMIN");
@@ -44,6 +47,7 @@ export default function CitiesPage() {
         await api("/v1/admin/cities", { method: "POST", body: cityForm });
       }
       setCityForm(EMPTY_CITY);
+      setShowCityForm(false);
       await load();
     } catch (err) {
       setError(err.message);
@@ -61,6 +65,7 @@ export default function CitiesPage() {
         await api("/v1/admin/branches", { method: "POST", body: branchForm });
       }
       setBranchForm(EMPTY_BRANCH);
+      setShowBranchForm(false);
       await load();
     } catch (err) {
       setError(err.message);
@@ -97,9 +102,26 @@ export default function CitiesPage() {
       </p>
       {error && <p className="err">{error}</p>}
       {canWrite && (
-        <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", alignItems: "start" }}>
-          {(canCreateCity || editCity) && (
-            <form className="card" onSubmit={saveCity}>
+        <div className="row" style={{ marginBottom: 16 }}>
+          {canCreateCity && (
+            <button type="button" onClick={() => { setEditCity(null); setCityForm(EMPTY_CITY); setShowCityForm(true); }}>Add city</button>
+          )}
+          <button type="button" className="ghost" onClick={() => { setEditBranch(null); setBranchForm(EMPTY_BRANCH); setShowBranchForm(true); }}>Add branch</button>
+        </div>
+      )}
+      <SidePanel
+        open={showCityForm}
+        title={editCity ? "Edit city" : "Add city"}
+        subtitle={editCity ? cityForm.name : "Where Dream-Drive operates"}
+        onClose={() => { setShowCityForm(false); setEditCity(null); setCityForm(EMPTY_CITY); }}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={() => { setShowCityForm(false); setEditCity(null); setCityForm(EMPTY_CITY); }}>Cancel</button>
+            <button type="submit" form="city-form">{editCity ? "Save city" : "Create city"}</button>
+          </>
+        }
+      >
+            <form id="city-form" className="card" onSubmit={saveCity}>
               <h3>{editCity ? "Edit city" : "Add city"}</h3>
               <label>
                 Name
@@ -133,24 +155,21 @@ export default function CitiesPage() {
                 />
                 Active
               </label>
-              <div className="row">
-                <button type="submit">{editCity ? "Save city" : "Create city"}</button>
-                {editCity && (
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => {
-                      setEditCity(null);
-                      setCityForm(EMPTY_CITY);
-                    }}
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
             </form>
-          )}
-          <form className="card" onSubmit={saveBranch}>
+      </SidePanel>
+      <SidePanel
+        open={showBranchForm}
+        title={editBranch ? "Edit branch" : "Add branch"}
+        subtitle={editBranch ? branchForm.name : "Pickup yard"}
+        onClose={() => { setShowBranchForm(false); setEditBranch(null); setBranchForm(EMPTY_BRANCH); }}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={() => { setShowBranchForm(false); setEditBranch(null); setBranchForm(EMPTY_BRANCH); }}>Cancel</button>
+            <button type="submit" form="city-branch-form">{editBranch ? "Save branch" : "Create branch"}</button>
+          </>
+        }
+      >
+          <form id="city-branch-form" className="card" onSubmit={saveBranch}>
             <h3>{editBranch ? "Edit branch" : "Add branch"}</h3>
             <label>
               City
@@ -191,24 +210,8 @@ export default function CitiesPage() {
               />
               Active
             </label>
-            <div className="row">
-              <button type="submit">{editBranch ? "Save branch" : "Create branch"}</button>
-              {editBranch && (
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    setEditBranch(null);
-                    setBranchForm(EMPTY_BRANCH);
-                  }}
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
           </form>
-        </div>
-      )}
+      </SidePanel>
       {cities.map((city) => (
         <div className="card" key={city.id} style={{ marginTop: 16 }}>
           <div className="row" style={{ justifyContent: "space-between" }}>
@@ -223,6 +226,7 @@ export default function CitiesPage() {
                   className="ghost"
                   onClick={() => {
                     setEditCity(city.id);
+                    setShowCityForm(true);
                     setCityForm({
                       name: city.name,
                       slug: city.slug,
@@ -267,6 +271,7 @@ export default function CitiesPage() {
                           className="ghost"
                           onClick={() => {
                             setEditBranch(b.id);
+                            setShowBranchForm(true);
                             setBranchForm({
                               cityId: city.id,
                               name: b.name,

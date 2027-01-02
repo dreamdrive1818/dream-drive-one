@@ -238,7 +238,15 @@ export class FleetEngine {
           : {}),
       },
       include: {
-        carModel: { select: { id: true, name: true, slug: true, type: true } },
+        carModel: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            type: true,
+            images: { orderBy: { sortOrder: "asc" as const }, take: 1, select: { url: true } },
+          },
+        },
         branch: { include: { city: { select: { id: true, name: true, slug: true } } } },
         partner: { select: { id: true, name: true, active: true } },
         documents: {
@@ -1063,7 +1071,15 @@ export class FleetEngine {
 
   private vehicleInclude() {
     return {
-      carModel: { select: { id: true, name: true, slug: true, type: true } },
+      carModel: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          type: true,
+          images: { orderBy: { sortOrder: "asc" as const }, take: 4, select: { url: true } },
+        },
+      },
       branch: { include: { city: { select: { id: true, name: true, slug: true } } } },
       partner: { select: { id: true, name: true, active: true, contracts: true } },
       documents: { orderBy: { createdAt: "desc" as const } },

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
+import SidePanel from "./SidePanel";
 
 const EMPTY = {
   registration: "",
@@ -31,6 +32,14 @@ function expiryLabel(expiresAt) {
   return `${days}d`;
 }
 
+function vehiclePhoto(row) {
+  return row?.carModel?.images?.[0]?.url || "";
+}
+
+function statusLabel(status) {
+  return String(status || "").replace(/_/g, " ");
+}
+
 export default function VehiclesManager({ hideTitle = false }) {
   const [tab, setTab] = useState("vehicles");
   const [rows, setRows] = useState([]);
@@ -47,12 +56,16 @@ export default function VehiclesManager({ hideTitle = false }) {
   const [qDebounced, setQDebounced] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showForm, setShowForm] = useState(false);
   const [doc, setDoc] = useState({ kind: "INSURANCE", url: "", expiresAt: "", file: null });
   const [transfer, setTransfer] = useState({ branchId: "", odometerKm: "", notes: "" });
   const [transfers, setTransfers] = useState([]);
   const [cityForm, setCityForm] = useState({ name: "", slug: "", state: "" });
   const [branchForm, setBranchForm] = useState({ cityId: "", name: "", address: "" });
   const [contract, setContract] = useState({ partnerId: "", startsOn: "", endsOn: "" });
+  const [showCity, setShowCity] = useState(false);
+  const [showBranch, setShowBranch] = useState(false);
+  const [showContract, setShowContract] = useState(false);
 
   function loadRefs() {
     api("/v1/admin/car-models").then(setModels).catch(() => {});
@@ -83,6 +96,12 @@ export default function VehiclesManager({ hideTitle = false }) {
     return () => clearTimeout(timer);
   }, [filter.q]);
   useEffect(loadVehicles, [filter.status, filter.branchId, qDebounced]);
+  useEffect(() => {
+    if (openId && !rows.some((row) => row.id === openId)) {
+      setOpenId("");
+      setDetail(null);
+    }
+  }, [rows, openId]);
 
   async function loadDetail(id) {
     try {
@@ -94,6 +113,9 @@ export default function VehiclesManager({ hideTitle = false }) {
   }
 
   function edit(row) {
+    setOpenId("");
+    setDetail(null);
+    setShowForm(true);
     setEditingId(row.id);
     setForm({
       registration: row.registration || "",
@@ -128,6 +150,7 @@ export default function VehiclesManager({ hideTitle = false }) {
       else await api("/v1/admin/vehicles", { method: "POST", body });
       setForm(EMPTY);
       setEditingId("");
+      setShowForm(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -211,6 +234,7 @@ export default function VehiclesManager({ hideTitle = false }) {
     try {
       await api("/v1/admin/cities", { method: "POST", body: cityForm });
       setCityForm({ name: "", slug: "", state: "" });
+      setShowCity(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -223,6 +247,7 @@ export default function VehiclesManager({ hideTitle = false }) {
     try {
       await api("/v1/admin/branches", { method: "POST", body: branchForm });
       setBranchForm({ cityId: "", name: "", address: "" });
+      setShowBranch(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -238,6 +263,7 @@ export default function VehiclesManager({ hideTitle = false }) {
         body: { startsOn: contract.startsOn, endsOn: contract.endsOn || null },
       });
       setContract({ partnerId: "", startsOn: "", endsOn: "" });
+      setShowContract(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -248,6 +274,13 @@ export default function VehiclesManager({ hideTitle = false }) {
     () => expiries.filter((row) => row.expired || (row.daysLeft != null && row.daysLeft <= 30)).length,
     [expiries]
   );
+  const fleetCounts = useMemo(() => {
+    const counts = { total: rows.length, AVAILABLE: 0, ON_TRIP: 0, MAINTENANCE: 0, BLOCKED: 0 };
+    for (const row of rows) {
+      if (counts[row.status] != null) counts[row.status] += 1;
+    }
+    return counts;
+  }, [rows]);
 
   return (
     <div className="stack">
@@ -273,7 +306,31 @@ export default function VehiclesManager({ hideTitle = false }) {
 
       {tab === "vehicles" && (
         <>
-          <form className="card" onSubmit={save}>
+          <div className="fleet-summary">
+            <div><strong>{fleetCounts.total}</strong><span>Cars shown</span></div>
+            <div><strong>{fleetCounts.AVAILABLE}</strong><span>Available</span></div>
+            <div><strong>{fleetCounts.ON_TRIP}</strong><span>On trip</span></div>
+            <div><strong>{fleetCounts.MAINTENANCE + fleetCounts.BLOCKED}</strong><span>Off road</span></div>
+            <button type="button" onClick={() => { setOpenId(""); setDetail(null); setShowForm(true); setEditingId(""); setForm(EMPTY); }}>
+              Add vehicle
+            </button>
+          </div>
+
+          <SidePanel
+            open={showForm}
+            wide
+            title={editingId ? "Edit vehicle" : "Add vehicle"}
+            subtitle={editingId ? form.registration : "Plate, model, and owner"}
+            onClose={() => { setEditingId(""); setForm(EMPTY); setShowForm(false); }}
+            busy={busy}
+            actions={
+              <>
+                <button type="button" className="ghost" disabled={busy} onClick={() => { setEditingId(""); setForm(EMPTY); setShowForm(false); }}>Cancel</button>
+                <button type="submit" form="vehicle-form" disabled={busy}>{editingId ? "Save" : "Create"}</button>
+              </>
+            }
+          >
+          <form id="vehicle-form" className="card" onSubmit={save}>
             <h3>{editingId ? "Edit vehicle" : "Add vehicle"}</h3>
             <div className="row">
               <label>
@@ -377,27 +434,11 @@ export default function VehiclesManager({ hideTitle = false }) {
                 </label>
               )}
             </div>
-            <div className="row">
-              <button type="submit" disabled={busy}>
-                {editingId ? "Save" : "Create"}
-              </button>
-              {editingId && (
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    setEditingId("");
-                    setForm(EMPTY);
-                  }}
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
           </form>
+          </SidePanel>
 
-          <div className="card">
-            <div className="row" style={{ marginBottom: 12 }}>
+          <div className="card fleet-board">
+            <div className="row fleet-toolbar">
               <input
                 placeholder="Search plate"
                 value={filter.q}
@@ -435,69 +476,70 @@ export default function VehiclesManager({ hideTitle = false }) {
                 Search
               </button>
             </div>
-            <table>
-              <thead>
-                <tr>
-                  <th>Reg</th>
-                  <th>Model</th>
-                  <th>Branch</th>
-                  <th>Status</th>
-                  <th>Owner</th>
-                  <th>Docs</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => {
-                  const nextExpiry = (row.documents || [])
-                    .filter((d) => d.expiresAt)
-                    .sort((a, b) => new Date(a.expiresAt) - new Date(b.expiresAt))[0];
-                  const left = nextExpiry ? daysLeft(nextExpiry.expiresAt) : null;
-                  return (
-                    <tr key={row.id}>
-                      <td>
-                        {row.registration}
-                        <div className="muted">{row.odometerKm?.toLocaleString("en-IN")} km</div>
-                      </td>
-                      <td>{row.carModel?.name}</td>
-                      <td>
+            <div className="fleet-grid">
+              {rows.map((row) => {
+                const nextExpiry = (row.documents || [])
+                  .filter((d) => d.expiresAt)
+                  .sort((a, b) => new Date(a.expiresAt) - new Date(b.expiresAt))[0];
+                const left = nextExpiry ? daysLeft(nextExpiry.expiresAt) : null;
+                const photo = vehiclePhoto(row);
+                const docCount = (row.documents || []).length;
+                return (
+                  <article key={row.id} className={`fleet-card${openId === row.id ? " is-open" : ""}`}>
+                    <div className="fleet-card-media">
+                      {photo ? (
+                        <img src={photo} alt={row.carModel?.name || row.registration} />
+                      ) : (
+                        <div className="fleet-photo-empty">No photo</div>
+                      )}
+                      <span className={`fleet-status is-${String(row.status || "").toLowerCase()}`}>
+                        {statusLabel(row.status)}
+                      </span>
+                    </div>
+                    <div className="fleet-card-body">
+                      <strong>{row.registration}</strong>
+                      <p>{row.carModel?.name || "No model"}</p>
+                      <p className="muted">
                         {row.branch?.city?.name} · {row.branch?.name}
-                      </td>
-                      <td>{row.status.replace(/_/g, " ")}</td>
-                      <td>
+                      </p>
+                      <p className="muted">
                         {row.ownerType === "PARTNER" ? row.partner?.name || "Partner" : "Company"}
-                      </td>
-                      <td>
-                        {(row.documents || []).length
-                          ? (row.documents || []).map((d) => d.kind).join(", ")
-                          : "—"}
-                        {left != null && left <= 30 ? (
-                          <div className={left < 0 ? "err" : "muted"}>
-                            {nextExpiry.kind} {expiryLabel(nextExpiry.expiresAt)}
-                          </div>
-                        ) : null}
-                      </td>
-                      <td className="row">
+                        {row.odometerKm != null ? ` · ${row.odometerKm.toLocaleString("en-IN")} km` : ""}
+                      </p>
+                      <p className={left != null && left < 0 ? "err" : "muted"}>
+                        {docCount ? `${docCount} paper${docCount === 1 ? "" : "s"}` : "No papers"}
+                        {left != null && left <= 30 ? ` · ${nextExpiry.kind} ${expiryLabel(nextExpiry.expiresAt)}` : ""}
+                      </p>
+                      <label className="fleet-status-edit">
+                        Status
+                        <select value={row.status} onChange={(e) => setStatus(row.id, e.target.value)}>
+                          {STATUSES.map((s) => (
+                            <option key={s} value={s}>{statusLabel(s)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="row fleet-card-actions">
                         <button
                           type="button"
                           className="ghost"
                           onClick={() => {
-                            const next = openId === row.id ? "" : row.id;
-                            setOpenId(next);
-                            if (next) loadDetail(row.id);
+                            setShowForm(false);
+                            setOpenId(row.id);
+                            loadDetail(row.id);
                           }}
                         >
-                          {openId === row.id ? "Hide" : "Manage"}
+                          Manage
                         </button>
-                        <button type="button" className="ghost" onClick={() => edit(row)}>
+                        <button type="button" onClick={() => edit(row)}>
                           Edit
                         </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+            {!rows.length ? <p className="muted">No cars match this search.</p> : null}
           </div>
 
           {transfers.length > 0 && (
@@ -557,11 +599,30 @@ export default function VehiclesManager({ hideTitle = false }) {
             </div>
           )}
 
-          {openId && detail && detail.id === openId && (
-            <div className="card">
-              <h3>
-                {detail.registration} · {detail.carModel?.name}
-              </h3>
+          <SidePanel
+            open={Boolean(openId)}
+            wide
+            title={detail?.registration || "Manage vehicle"}
+            subtitle={detail ? `${detail.carModel?.name || "Car"} · ${statusLabel(detail.status)}` : "Loading papers and status"}
+            onClose={() => { setOpenId(""); setDetail(null); }}
+          >
+          {detail && detail.id === openId ? (
+            <div className="card fleet-manage">
+              <div className="fleet-manage-head">
+                {vehiclePhoto(detail) ? (
+                  <img src={vehiclePhoto(detail)} alt={detail.carModel?.name || detail.registration} />
+                ) : (
+                  <div className="fleet-photo-empty">No photo</div>
+                )}
+                <div>
+                  <h3>
+                    {detail.registration} · {detail.carModel?.name}
+                  </h3>
+                  <p className="muted">
+                    {detail.branch?.city?.name} · {detail.branch?.name} · {statusLabel(detail.status)}
+                  </p>
+                </div>
+              </div>
               <div className="row" style={{ marginBottom: 12 }}>
                 {STATUSES.map((s) => (
                   <button
@@ -711,7 +772,10 @@ export default function VehiclesManager({ hideTitle = false }) {
                 </>
               )}
             </div>
+          ) : (
+            <p className="muted">Loading vehicle…</p>
           )}
+          </SidePanel>
         </>
       )}
 
@@ -788,7 +852,24 @@ export default function VehiclesManager({ hideTitle = false }) {
 
       {tab === "geo" && (
         <>
-          <form className="card" onSubmit={saveCity}>
+          <div className="row">
+            <button type="button" onClick={() => setShowCity(true)}>Add city</button>
+            <button type="button" className="ghost" onClick={() => setShowBranch(true)}>Add branch</button>
+            <button type="button" className="ghost" onClick={() => setShowContract(true)}>Add contract</button>
+          </div>
+          <SidePanel
+            open={showCity}
+            title="Add city"
+            subtitle="Where Dream-Drive operates"
+            onClose={() => { setShowCity(false); setCityForm({ name: "", slug: "", state: "" }); }}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowCity(false); setCityForm({ name: "", slug: "", state: "" }); }}>Cancel</button>
+                <button type="submit" form="fleet-city-form">Create city</button>
+              </>
+            }
+          >
+          <form id="fleet-city-form" className="card" onSubmit={saveCity}>
             <h3>Add city</h3>
             <div className="row">
               <label>
@@ -816,8 +897,8 @@ export default function VehiclesManager({ hideTitle = false }) {
                 />
               </label>
             </div>
-            <button type="submit">Create city</button>
           </form>
+          </SidePanel>
           <div className="card">
             <h3>Cities</h3>
             <table>
@@ -839,7 +920,19 @@ export default function VehiclesManager({ hideTitle = false }) {
               </tbody>
             </table>
           </div>
-          <form className="card" onSubmit={saveBranch}>
+          <SidePanel
+            open={showBranch}
+            title="Add branch"
+            subtitle="Pickup yard"
+            onClose={() => { setShowBranch(false); setBranchForm({ cityId: "", name: "", address: "" }); }}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowBranch(false); setBranchForm({ cityId: "", name: "", address: "" }); }}>Cancel</button>
+                <button type="submit" form="fleet-branch-form">Create branch</button>
+              </>
+            }
+          >
+          <form id="fleet-branch-form" className="card" onSubmit={saveBranch}>
             <h3>Add branch</h3>
             <div className="row">
               <label>
@@ -874,9 +967,21 @@ export default function VehiclesManager({ hideTitle = false }) {
                 />
               </label>
             </div>
-            <button type="submit">Create branch</button>
           </form>
-          <form className="card" onSubmit={saveContract}>
+          </SidePanel>
+          <SidePanel
+            open={showContract}
+            title="Partner contract"
+            subtitle="Needed before attaching a partner car"
+            onClose={() => { setShowContract(false); setContract({ partnerId: "", startsOn: "", endsOn: "" }); }}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowContract(false); setContract({ partnerId: "", startsOn: "", endsOn: "" }); }}>Cancel</button>
+                <button type="submit" form="fleet-contract-form">Add contract</button>
+              </>
+            }
+          >
+          <form id="fleet-contract-form" className="card" onSubmit={saveContract}>
             <h3>Partner contract (needed before attaching a partner car)</h3>
             <div className="row">
               <label>
@@ -912,8 +1017,8 @@ export default function VehiclesManager({ hideTitle = false }) {
                 />
               </label>
             </div>
-            <button type="submit">Add contract</button>
           </form>
+          </SidePanel>
         </>
       )}
     </div>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import MediaPicker from "../../components/MediaPicker";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY_PAGE = {
   slug: "",
@@ -104,6 +105,8 @@ export default function CmsPage() {
   const [testimonials, setTestimonials] = useState([]);
   const [pageForm, setPageForm] = useState(EMPTY_PAGE);
   const [editingId, setEditingId] = useState("");
+  const [showPageForm, setShowPageForm] = useState(false);
+  const [showTestimonialForm, setShowTestimonialForm] = useState(false);
   const [testimonialForm, setTestimonialForm] = useState(EMPTY_TESTIMONIAL);
   const [settings, setSettings] = useState({});
   const [settingsSaving, setSettingsSaving] = useState(false);
@@ -155,7 +158,14 @@ export default function CmsPage() {
     setTermsReady(true);
   }, [pages, termsReady]);
 
+  function closePageForm() {
+    setEditingId("");
+    setPageForm(EMPTY_PAGE);
+    setShowPageForm(false);
+  }
+
   function editPage(row) {
+    setShowPageForm(true);
     setEditingId(row.id);
     setPageForm({
       slug: row.slug,
@@ -187,8 +197,7 @@ export default function CmsPage() {
       };
       if (editingId) await api(`/v1/admin/cms/pages/${editingId}`, { method: "PATCH", body: payload });
       else await api("/v1/admin/cms/pages", { method: "POST", body: payload });
-      setPageForm(EMPTY_PAGE);
-      setEditingId("");
+      closePageForm();
       load();
     } catch (err) {
       setError(err.message);
@@ -235,6 +244,7 @@ export default function CmsPage() {
     try {
       await api("/v1/admin/cms/testimonials", { method: "POST", body: testimonialForm });
       setTestimonialForm(EMPTY_TESTIMONIAL);
+      setShowTestimonialForm(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -414,7 +424,23 @@ export default function CmsPage() {
 
       {tab === "pages" && (
         <div className="stack">
-          <form className="card" onSubmit={savePage}>
+          <div className="row">
+            <button type="button" onClick={() => { setEditingId(""); setPageForm(EMPTY_PAGE); setShowPageForm(true); }}>Add page</button>
+          </div>
+          <SidePanel
+            open={showPageForm}
+            wide
+            title={editingId ? "Edit page" : "Add page"}
+            subtitle={editingId ? pageForm.title : "Public site copy"}
+            onClose={closePageForm}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={closePageForm}>Cancel</button>
+                <button type="submit" form="cms-page-form">{editingId ? "Update page" : "Save page"}</button>
+              </>
+            }
+          >
+          <form id="cms-page-form" className="card" onSubmit={savePage}>
             <h3>{editingId ? "Edit page" : "New page"}</h3>
             <div className="row">
               <label>Title<input value={pageForm.title} onChange={(e) => setPageForm({ ...pageForm, title: e.target.value, slug: pageForm.slug || e.target.value.toLowerCase().replace(/\s+/g, "-") })} /></label>
@@ -439,11 +465,8 @@ export default function CmsPage() {
               <input type="checkbox" checked={pageForm.published} onChange={(e) => setPageForm({ ...pageForm, published: e.target.checked })} style={{ width: "auto" }} />
               Published
             </label>
-            <div className="row">
-              <button type="submit">{editingId ? "Update page" : "Save page"}</button>
-              {editingId ? <button type="button" className="ghost" onClick={() => { setEditingId(""); setPageForm(EMPTY_PAGE); }}>Cancel</button> : null}
-            </div>
           </form>
+          </SidePanel>
           <div className="card">
             <table>
               <thead><tr><th>Slug</th><th>Title</th><th>Kind</th><th>Published</th><th></th></tr></thead>
@@ -475,7 +498,22 @@ export default function CmsPage() {
 
       {tab === "testimonials" && (
         <div className="stack">
-          <form className="card" onSubmit={saveTestimonial}>
+          <div className="row">
+            <button type="button" onClick={() => { setTestimonialForm(EMPTY_TESTIMONIAL); setShowTestimonialForm(true); }}>Add testimonial</button>
+          </div>
+          <SidePanel
+            open={showTestimonialForm}
+            title="Add testimonial"
+            subtitle="Guest quote for the public site"
+            onClose={() => { setShowTestimonialForm(false); setTestimonialForm(EMPTY_TESTIMONIAL); }}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowTestimonialForm(false); setTestimonialForm(EMPTY_TESTIMONIAL); }}>Cancel</button>
+                <button type="submit" form="cms-testimonial-form">Add</button>
+              </>
+            }
+          >
+          <form id="cms-testimonial-form" className="card" onSubmit={saveTestimonial}>
             <h3>Add testimonial</h3>
             <div className="row">
               <label>Name<input value={testimonialForm.name} onChange={(e) => setTestimonialForm({ ...testimonialForm, name: e.target.value })} /></label>
@@ -484,8 +522,8 @@ export default function CmsPage() {
             </div>
             <label>Photo URL<input value={testimonialForm.photoUrl} onChange={(e) => setTestimonialForm({ ...testimonialForm, photoUrl: e.target.value })} /></label>
             <MediaPicker onPick={(url) => setTestimonialForm({ ...testimonialForm, photoUrl: url })} />
-            <button type="submit">Add</button>
           </form>
+          </SidePanel>
           <div className="card">
             <table>
               <thead><tr><th>Name</th><th>Quote</th><th>Shown</th><th></th></tr></thead>

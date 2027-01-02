@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 function inr(paise) {
   return `₹${((Number(paise) || 0) / 100).toLocaleString("en-IN")}`;
@@ -27,6 +28,8 @@ export default function SettlementsPage() {
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState("");
   const [detail, setDetail] = useState(null);
+  const [showGenerate, setShowGenerate] = useState(false);
+  const [generating, setGenerating] = useState(false);
 
   const roles = me?.roles || [];
   const canGenerate = roles.includes("SUPER_ADMIN") || roles.includes("FINANCE") || roles.includes("CITY_MANAGER");
@@ -48,6 +51,7 @@ export default function SettlementsPage() {
   async function generate(e) {
     e.preventDefault();
     setError("");
+    setGenerating(true);
     try {
       await api("/v1/admin/settlements/generate", {
         method: "POST",
@@ -58,9 +62,12 @@ export default function SettlementsPage() {
           periodEnd: new Date(`${form.end}T23:59:59.000Z`).toISOString(),
         },
       });
+      setShowGenerate(false);
       load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setGenerating(false);
     }
   }
 
@@ -99,46 +106,59 @@ export default function SettlementsPage() {
 
   return (
     <div className="stack">
-      <h2>Settlements</h2>
-      <p className="muted">
-        Period payouts for partner cars. Open damage holds the payout. Bank details are required before mark-paid. CITY_MANAGER can generate, not pay.
-      </p>
+      <div className="page-head">
+        <div>
+          <h2>Settlements</h2>
+          <p className="muted">
+            Period payouts for partner cars. Open damage holds the payout. Bank details are required before mark-paid. CITY_MANAGER can generate, not pay.
+          </p>
+        </div>
+        {canGenerate ? <button type="button" onClick={() => setShowGenerate(true)}>Generate period</button> : null}
+      </div>
       {error && <p className="err">{error}</p>}
 
       {canGenerate && (
-        <div className="card">
-          <h3>Generate period</h3>
-          <form onSubmit={generate}>
-            <div className="row">
-              <label>
-                Partner
-                <select
-                  value={form.all ? "all" : form.partnerId}
-                  onChange={(e) =>
-                    setForm({ ...form, all: e.target.value === "all", partnerId: e.target.value === "all" ? "" : e.target.value })
-                  }
-                >
-                  <option value="">Select</option>
-                  <option value="all">All active partners</option>
-                  {partners.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                From
-                <input type="date" required value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} />
-              </label>
-              <label>
-                To
-                <input type="date" required value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} />
-              </label>
-            </div>
-            <button type="submit">Generate</button>
+        <SidePanel
+          open={showGenerate}
+          title="Generate period"
+          subtitle="One partner or every active owner"
+          busy={generating}
+          onClose={() => setShowGenerate(false)}
+          actions={
+            <>
+              <button type="button" className="ghost" disabled={generating} onClick={() => setShowGenerate(false)}>Cancel</button>
+              <button type="submit" form="settlement-generate-form" disabled={generating}>{generating ? "Generating…" : "Generate"}</button>
+            </>
+          }
+        >
+          <form id="settlement-generate-form" onSubmit={generate}>
+            <label>
+              Partner
+              <select
+                value={form.all ? "all" : form.partnerId}
+                onChange={(e) =>
+                  setForm({ ...form, all: e.target.value === "all", partnerId: e.target.value === "all" ? "" : e.target.value })
+                }
+              >
+                <option value="">Select</option>
+                <option value="all">All active partners</option>
+                {partners.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              From
+              <input type="date" required value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} />
+            </label>
+            <label>
+              To
+              <input type="date" required value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} />
+            </label>
           </form>
-        </div>
+        </SidePanel>
       )}
 
       <div className="card">
@@ -204,7 +224,14 @@ export default function SettlementsPage() {
         </table>
       </div>
 
-      {detail && openId === detail.id && (
+      <SidePanel
+        open={Boolean(openId)}
+        wide
+        title={detail?.partner?.name ? `Lines · ${detail.partner.name}` : "Settlement lines"}
+        subtitle={detail ? `${ymd(detail.periodStart)} → ${ymd(detail.periodEnd)}` : "Loading payout lines"}
+        onClose={() => { setOpenId(""); setDetail(null); }}
+      >
+      {detail && openId === detail.id ? (
         <div className="card">
           <h3>Lines · {detail.partner?.name}</h3>
           <table>
@@ -228,7 +255,10 @@ export default function SettlementsPage() {
             </tbody>
           </table>
         </div>
+      ) : (
+        <p className="muted">Loading lines…</p>
       )}
+      </SidePanel>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../../lib/api";
+import SidePanel from "../../../components/SidePanel";
 
 const RENTAL_TYPES = [
   ["", "All products (default)"],
@@ -209,19 +210,23 @@ export default function PartnerDetailPage() {
 
   if (!partner) {
     return (
-      <div>
-        <h2>Partner</h2>
+      <SidePanel open wide title="Partner" subtitle="Loading profile" onClose={() => router.push("/partners")}>
         {error ? <p className="err">{error}</p> : <p className="muted">Loading…</p>}
-      </div>
+      </SidePanel>
     );
   }
 
   return (
+    <SidePanel
+      open
+      wide
+      title={partner.name || "Partner"}
+      subtitle="Bank, contract, rates, and cars"
+      onClose={() => router.push("/partners")}
+      actions={<Link href={`/partners/${id}/ledger`} className="btn ghost">Ledger</Link>}
+    >
     <div className="stack">
       <div className="row">
-        <Link href="/partners" className="muted">
-          ← Partners
-        </Link>
         <Link href={`/partners/${id}/ledger`} className="btn ghost">
           Ledger
         </Link>
@@ -507,5 +512,6 @@ export default function PartnerDetailPage() {
         </div>
       )}
     </div>
+    </SidePanel>
   );
 }

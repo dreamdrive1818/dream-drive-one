@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
+import SidePanel from "../../../components/SidePanel";
 import { api, openPdf } from "../../../lib/api";
 import { dateOnly, dateTime, fromPaise, isoDay, label, rupees, toLocalInput as toLocal, toPaise } from "../../../lib/format";
 import { subscribeBookingStatus } from "../../../lib/socket";
@@ -62,6 +63,7 @@ function statusFlow(self) {
 
 export default function BookingDetailPage() {
   const { id } = useParams();
+  const router = useRouter();
   const can = useCan();
   const [booking, setBooking] = useState(null);
   const [kycData, setKycData] = useState(null);
@@ -95,6 +97,7 @@ export default function BookingDetailPage() {
   const [reason, setReason] = useState("");
   const [extraLabel, setExtraLabel] = useState("");
   const [extraRupees, setExtraRupees] = useState("");
+  const [extraEdits, setExtraEdits] = useState({});
   const [customer, setCustomer] = useState(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [invite, setInvite] = useState(null);
@@ -172,6 +175,7 @@ export default function BookingDetailPage() {
     setPickupAddress(row.pickupAddress || "");
     setDropAddress(row.dropAddress || "");
     setQuote(null);
+    setExtraEdits(Object.fromEntries((row.extras || []).map((ex) => [ex.id, { label: ex.label, amount: fromPaise(ex.amountPaise) }])));
     if (row.vehicle?.odometerKm != null) {
       setHandover((h) => (h.odometerKm ? h : { ...h, odometerKm: String(row.vehicle.odometerKm) }));
     }
@@ -331,16 +335,19 @@ export default function BookingDetailPage() {
 
   if (!booking && !error) {
     return (
-      <div className="bd-page">
-        <div className="bd-loading card">
-          <i className="dd-spinner" />
-          <p className="muted">Loading booking…</p>
+      <SidePanel open wide title="Booking" subtitle="Loading trip details" onClose={() => router.push("/bookings")}>
+        <div className="bd-page">
+          <div className="bd-loading card">
+            <i className="dd-spinner" />
+            <p className="muted">Loading booking…</p>
+          </div>
         </div>
-      </div>
+      </SidePanel>
     );
   }
   if (!booking) {
     return (
+      <SidePanel open wide title="Booking" onClose={() => router.push("/bookings")}>
       <div className="card dd-empty">
         <b>Couldn’t open this booking</b>
         <p className="err">{error}</p>
@@ -349,6 +356,7 @@ export default function BookingDetailPage() {
           <Link href="/bookings" className="btn ghost">All bookings</Link>
         </div>
       </div>
+      </SidePanel>
     );
   }
 
@@ -496,9 +504,48 @@ export default function BookingDetailPage() {
     setEndsAt(toLocal(end));
   }
 
+  function saveBookingDetails() {
+    return act("patch", () => api(`/v1/admin/bookings/${booking.id}`, {
+      method: "PATCH",
+      body: {
+        notes,
+        flightNumber,
+        ...(!closed && tripChanged ? {
+          carModelId,
+          rentalType,
+          pickupBranchId,
+          dropBranchId,
+          doorstepPickup,
+          doorstepDrop,
+          pickupAddress: doorstepPickup ? pickupAddress : "",
+          dropAddress: doorstepDrop ? dropAddress : "",
+          startsAt: new Date(startsAt).toISOString(),
+          endsAt: new Date(endsAt).toISOString(),
+        } : onTrip && datesChanged ? { endsAt: new Date(endsAt).toISOString() } : {}),
+        ...(!closed && moneyChanged ? { amountPaise: toPaise(hire), depositPaise: toPaise(deposit), tokenPaise: toPaise(token) } : {}),
+      },
+    }), tripChanged ? (onTrip ? "Trip extended" : "Booking updated") : moneyChanged ? "Booking amount updated" : "Booking details saved");
+  }
+
   const nextAction = bookingNextAction(booking) || (next ? { title: `Next: ${next.label}`, text: next.detail, tab: next.tab, cta: "Open" } : null);
 
   return (
+    <SidePanel
+      open
+      wide
+      title={booking.publicId || "Booking"}
+      subtitle={`${label(booking.status)} · ${booking.carModel?.name || "Car"}`}
+      onClose={() => router.push("/bookings")}
+      actions={
+        <>
+          {canEdit ? <button type="button" className="ghost sm" onClick={() => setTab("overview", true)}>Edit booking</button> : null}
+          {canEdit && !closed ? <button type="button" className="ghost sm" onClick={() => setTab("payments", true)}>Payment received</button> : null}
+          {canStatus ? <button type="button" className="ghost sm" onClick={() => setTab("status", true)}>Change status</button> : null}
+          {canEdit && !closed ? <button type="button" className="ghost sm" disabled={Boolean(busy)} onClick={sendInvite}>Send online link</button> : null}
+          {canRefund && refundablePaise > 0 ? <button type="button" className="ghost sm" onClick={() => setRefundAsk({ cancel: false })}>Refund</button> : null}
+        </>
+      }
+    >
     <div className="bd-page">
       <header className="bd-hero">
         <div className="bd-hero-top">
@@ -506,7 +553,10 @@ export default function BookingDetailPage() {
           <div className="row">
             {busy ? <span className="bd-busy muted"><i className="dd-spinner" /> Saving…</span> : null}
             {canEdit ? (
-              <button type="button" className="ghost sm" onClick={() => setTab("trip", true)}>Edit booking</button>
+              <button type="button" className="ghost sm" onClick={() => setTab("overview", true)}>Edit booking</button>
+            ) : null}
+            {canEdit && !closed ? (
+              <button type="button" className="ghost sm" onClick={() => setTab("payments", true)}>Payment received</button>
             ) : null}
             {canEdit && !closed ? (
               <button type="button" className="ghost sm" disabled={Boolean(busy)} onClick={sendInvite}>Send online link</button>
@@ -524,43 +574,46 @@ export default function BookingDetailPage() {
             <p className="bd-kicker">{staffCreated ? "Staff booking" : "Online booking"}</p>
             <h1 className="bd-title">{booking.publicId}</h1>
             <p className="bd-lead">
-              <strong>{customerName}</strong>
-              <span className="muted"> · {label(booking.rentalType)}</span>
+              <button type="button" className="bd-inline-edit" onClick={() => setTab("customer", true)}>{customerName}</button>
+              <span className="muted"> · </span>
+              <button type="button" className="bd-inline-edit" onClick={() => setTab(canEdit ? "overview" : "trip", true)}>{label(booking.rentalType)}</button>
             </p>
             <p className="bd-when muted">
-              {dateTime(booking.startsAt)} → {dateTime(booking.endsAt)}
-              {booking.pickupBranch?.name ? ` · ${booking.pickupBranch.name}` : ""}
-              {booking.pickupBranch?.city?.name ? `, ${booking.pickupBranch.city.name}` : ""}
+              <button type="button" className="bd-inline-edit" onClick={() => setTab(canEdit ? "overview" : "trip", true)}>
+                {dateTime(booking.startsAt)} → {dateTime(booking.endsAt)}
+                {booking.pickupBranch?.name ? ` · ${booking.pickupBranch.name}` : ""}
+                {booking.pickupBranch?.city?.name ? `, ${booking.pickupBranch.city.name}` : ""}
+              </button>
             </p>
           </div>
           <div className="bd-hero-status">
-            <span className={`status-pill status-${booking.status}`}>{label(booking.status)}</span>
-            <p className="bd-car-name">{carName}</p>
-            <p className="muted">{booking.user?.email}</p>
-            {booking.user?.phone ? <p className="muted"><a href={`tel:${booking.user.phone}`}>{booking.user.phone}</a></p> : null}
+            <button type="button" className={`status-pill status-${booking.status}`} onClick={() => canStatus && setTab("status", true)}>{label(booking.status)}</button>
+            <p className="bd-car-name"><button type="button" className="bd-inline-edit" onClick={() => setTab(canEdit ? "overview" : "assign", true)}>{carName}</button></p>
+            <p className="muted"><button type="button" className="bd-inline-edit" onClick={() => setTab("customer", true)}>{booking.user?.email || "Add email"}</button></p>
+            {booking.user?.phone ? <p className="muted"><a href={`tel:${booking.user.phone}`}>{booking.user.phone}</a> · <button type="button" className="bd-inline-edit" onClick={() => setTab("customer", true)}>Edit</button></p> : <p className="muted"><button type="button" className="bd-inline-edit" onClick={() => setTab("customer", true)}>Add mobile</button></p>}
           </div>
         </div>
         <div className="bd-stat-row">
-          <div className="bd-stat">
+          <button type="button" className="bd-stat" onClick={() => setTab(canEdit && !closed ? "payments" : "trip", true)}>
             <span className="bd-stat-label">Hire</span>
             <strong>{rupees(booking.amountPaise)}</strong>
-            <span className="muted">Token {rupees(booking.tokenPaise || 50000)}</span>
-          </div>
-          <div className="bd-stat">
+            <span className="muted">Token {rupees(booking.tokenPaise || 50000)}{canEdit && !closed ? " · Edit" : ""}</span>
+          </button>
+          <button type="button" className="bd-stat" onClick={() => setTab("payments", true)}>
             <span className="bd-stat-label">Paid</span>
             <strong>{rupees(pay.hire)}</strong>
-            <span className="muted">{pay.due ? `${rupees(pay.due)} due` : "Fully paid"}</span>
-          </div>
-          <div className="bd-stat">
+            <span className="muted">{pay.due ? `${rupees(pay.due)} due` : "Fully paid"}{canEdit && !closed ? " · Payment received" : ""}</span>
+          </button>
+          <button type="button" className="bd-stat" onClick={() => setTab("payments", true)}>
             <span className="bd-stat-label">Deposit</span>
             <strong>{rupees(booking.depositPaise)}</strong>
             <span className="muted">{pay.deposit ? `${rupees(pay.deposit)} collected` : "Not collected"}</span>
-          </div>
-          <div className="bd-stat">
+          </button>
+          <button type="button" className="bd-stat" onClick={() => setTab("assign", true)}>
             <span className="bd-stat-label">Vehicle</span>
             <strong className="bd-stat-text">{booking.vehicle?.registration || "Unassigned"}</strong>
             {!self ? <span className="muted">Driver: {booking.driverAssignment?.driver?.fullName || "Unassigned"}</span> : null}
-          </div>
+          </button>
         </div>
       </header>
 
@@ -589,25 +642,99 @@ export default function BookingDetailPage() {
 
       {tab === "overview" && (
         <div className="card bd-section bd-overview-hint">
-          <h3>Booking summary</h3>
-          <div className="dd-facts" style={{ margin: "12px 0 16px" }}>
-            <div><span>Pickup</span><b>{booking.pickupBranch?.name || "—"}</b><small className="muted">{dateTime(booking.startsAt)}</small></div>
-            <div><span>Return</span><b>{booking.dropBranch?.name || "—"}</b><small className="muted">{dateTime(booking.endsAt)}</small></div>
+          <div className="dd-section-head">
+            <div>
+              <h3>Booking details</h3>
+              <p className="muted bd-section-lead">{canEdit && !closed ? "Edit the trip, amounts, pickup, drop, and notes here. Customer and payments have their own tabs." : canEdit && closed ? "This booking is closed. Notes and flight number can still be updated." : "You can view this booking. Sales or support can edit the details."}</p>
+            </div>
+            {canEdit ? <button type="button" className="ghost" onClick={() => setTab("customer", true)}>Edit customer</button> : null}
+          </div>
+          <fieldset disabled={!canEdit} className="dd-fieldset">
+            <div className="dd-form-grid">
+              <label>
+                Car
+                <select value={carModelId} disabled={!canEdit || closed || onTrip} onChange={(e) => {
+                  setCarModelId(e.target.value);
+                  const next = (options.cars || []).find((c) => c.id === e.target.value);
+                  const types = (next?.pricingRules || []).map((r) => r.rentalType);
+                  if (types.length && !types.includes(rentalType)) setRentalType(types[0]);
+                }}>
+                  {carChoices.map((c) => <option key={c.id} value={c.id}>{c.name}{c.city?.name ? ` · ${c.city.name}` : ""}</option>)}
+                </select>
+              </label>
+              <label>
+                Rental type
+                <select value={rentalType} disabled={!canEdit || closed || onTrip} onChange={(e) => setRentalType(e.target.value)}>
+                  {rentalChoices.map((t) => <option key={t} value={t}>{label(t)}</option>)}
+                </select>
+              </label>
+              <label>
+                Pickup branch
+                <select value={pickupBranchId} disabled={!canEdit || closed || onTrip} onChange={(e) => setPickupBranchId(e.target.value)}>
+                  {(options.branches || []).map((b) => <option key={b.id} value={b.id}>{b.name}{b.city?.name ? ` · ${b.city.name}` : ""}</option>)}
+                </select>
+              </label>
+              <label>
+                Return branch
+                <select value={dropBranchId} disabled={!canEdit || closed || onTrip} onChange={(e) => setDropBranchId(e.target.value)}>
+                  {(options.branches || []).map((b) => <option key={b.id} value={b.id}>{b.name}{b.city?.name ? ` · ${b.city.name}` : ""}</option>)}
+                </select>
+              </label>
+              <label>Pickup<input type="datetime-local" value={startsAt} disabled={!canEdit || closed || onTrip} onChange={(e) => setStartsAt(e.target.value)} /></label>
+              <label>Return<input type="datetime-local" value={endsAt} disabled={!canEdit || closed} onChange={(e) => setEndsAt(e.target.value)} /></label>
+              <label>Flight number<input value={flightNumber} disabled={!canEdit} onChange={(e) => setFlightNumber(e.target.value)} placeholder="Optional" /></label>
+              <label>Hire (₹)<input type="number" min="0" value={hire} disabled={!canEdit || closed} onChange={(e) => setHire(e.target.value)} /></label>
+              <label>Deposit (₹)<input type="number" min="0" value={deposit} disabled={!canEdit || closed} onChange={(e) => setDeposit(e.target.value)} /></label>
+              <label>Token (₹)<input type="number" min="0" value={token} disabled={!canEdit || closed} onChange={(e) => setToken(e.target.value)} /></label>
+            </div>
+            {(selectedCar?.doorstepPickup !== false || selectedCar?.doorstepDrop !== false || booking.doorstepPickup || booking.doorstepDrop) ? (
+              <div className="dd-subpanel" style={{ marginBottom: 12 }}>
+                <h4 className="dd-subhead">Pickup and drop</h4>
+                {selectedCar?.doorstepPickup !== false || booking.doorstepPickup ? (
+                  <label className="dd-check">
+                    <input type="checkbox" checked={doorstepPickup} disabled={!canEdit || closed || onTrip} onChange={(e) => setDoorstepPickup(e.target.checked)} />
+                    Doorstep pickup · {selectedCar?.pickupPaise ? rupees(selectedCar.pickupPaise) : rupees(booking.pickupFeePaise || 0)}
+                  </label>
+                ) : null}
+                {doorstepPickup ? (
+                  <label>Pickup address<input value={pickupAddress} disabled={!canEdit || closed || onTrip} onChange={(e) => setPickupAddress(e.target.value)} placeholder="House, street, area" /></label>
+                ) : null}
+                {selectedCar?.doorstepDrop !== false || booking.doorstepDrop ? (
+                  <label className="dd-check">
+                    <input type="checkbox" checked={doorstepDrop} disabled={!canEdit || closed || onTrip} onChange={(e) => setDoorstepDrop(e.target.checked)} />
+                    Doorstep drop · {selectedCar?.dropPaise ? rupees(selectedCar.dropPaise) : rupees(booking.dropFeePaise || 0)}
+                  </label>
+                ) : null}
+                {doorstepDrop ? (
+                  <label>Drop address<input value={dropAddress} disabled={!canEdit || closed || onTrip} onChange={(e) => setDropAddress(e.target.value)} placeholder="Where the car should be collected" /></label>
+                ) : null}
+              </div>
+            ) : null}
+            <label>Notes<textarea className="short" value={notes} disabled={!canEdit} onChange={(e) => setNotes(e.target.value)} /></label>
+          </fieldset>
+          <div className="dd-facts" style={{ margin: "0 0 16px" }}>
             <div><span>Created</span><b>{dateTime(booking.createdAt)}</b></div>
             <div><span>Terms</span><b>{booking.termsAcceptedAt ? `Accepted ${dateOnly(booking.termsAcceptedAt)}` : "Not accepted yet"}</b></div>
-            {booking.flightNumber ? <div><span>Flight</span><b>{booking.flightNumber}</b></div> : null}
-            {booking.doorstepPickup ? <div><span>Doorstep pickup</span><b>{booking.pickupAddress || "Selected"}</b><small className="muted">{rupees(booking.pickupFeePaise || 0)}</small></div> : null}
-            {booking.doorstepDrop ? <div><span>Doorstep drop</span><b>{booking.dropAddress || "Selected"}</b><small className="muted">{rupees(booking.dropFeePaise || 0)}</small></div> : null}
+            <div><span>Paid</span><b><button type="button" className="bd-inline-edit" onClick={() => setTab("payments", true)}>{rupees(pay.hire)}</button></b><small className="muted">{pay.due ? `${rupees(pay.due)} due` : "Fully paid"}</small></div>
+            <div><span>Vehicle</span><b><button type="button" className="bd-inline-edit" onClick={() => setTab("assign", true)}>{booking.vehicle?.registration || "Unassigned"}</button></b></div>
           </div>
-          {booking.notes ? <p className="dd-note">{booking.notes}</p> : null}
+          {canEdit ? (
+            <div className="row" style={{ marginBottom: 16 }}>
+              <button type="button" disabled={Boolean(busy) || (closed && notes === (booking.notes || "") && flightNumber === (booking.flightNumber || ""))} onClick={saveBookingDetails}>
+                {busy === "patch" ? "Saving…" : "Save booking details"}
+              </button>
+              <button type="button" className="ghost" onClick={() => setTab("payments", true)}>Edit payments</button>
+              <button type="button" className="ghost" onClick={() => setTab("assign", true)}>Edit vehicle</button>
+            </div>
+          ) : null}
           <div className="bd-overview-grid">
             {[
-              ["customer", "Customer", "Contact and essentials"],
-              ["payments", "Payments", pay.due ? `${rupees(pay.due)} due` : "Fully paid"],
+              ["customer", "Customer", "Edit contact and essentials"],
+              ["payments", "Payments", pay.due ? `${rupees(pay.due)} due · edit` : "Fully paid · edit"],
               ["kyc", "KYC", booking.kycCase ? label(booking.kycCase.status) : self ? "Not uploaded" : "Optional"],
               ["agreement", "Agreement", current ? (isSigned(current) ? "Signed" : label(current.status)) : "Not created"],
               ["assign", "Assign", booking.vehicle?.registration || "No vehicle"],
-              ["trip", "Trip", "Car, dates, amounts and extras"],
+              ["trip", "Trip", "Dates, extras and extensions"],
               ["handover", "Handover", "Inspect and return"],
               ["status", "Status", label(booking.status)],
             ].map(([t, title, hint]) => (
@@ -671,9 +798,10 @@ export default function BookingDetailPage() {
           <h3>Payments</h3>
           <p className="muted bd-section-lead">Online and counter payments for this booking.</p>
           <BookingPayments
-            key={`${booking.id}-${pay.total}-${refundablePaise}`}
+            key={`${booking.id}-${pay.total}-${refundablePaise}-${booking.amountPaise}`}
             booking={booking}
             canRefund={canRefund}
+            canEditAmounts={canEdit}
             onRefund={(paymentId) => setRefundAsk({ cancel: false, paymentId })}
             onChanged={async () => {
               const fresh = await load();
@@ -866,26 +994,7 @@ export default function BookingDetailPage() {
             <button
               type="button"
               disabled={Boolean(busy) || (closed && notes === (booking.notes || "") && flightNumber === (booking.flightNumber || ""))}
-              onClick={() => act("patch", () => api(`/v1/admin/bookings/${booking.id}`, {
-                method: "PATCH",
-                body: {
-                  notes,
-                  flightNumber,
-                  ...(!closed && tripChanged ? {
-                    carModelId,
-                    rentalType,
-                    pickupBranchId,
-                    dropBranchId,
-                    doorstepPickup,
-                    doorstepDrop,
-                    pickupAddress: doorstepPickup ? pickupAddress : "",
-                    dropAddress: doorstepDrop ? dropAddress : "",
-                    startsAt: new Date(startsAt).toISOString(),
-                    endsAt: new Date(endsAt).toISOString(),
-                  } : onTrip && datesChanged ? { endsAt: new Date(endsAt).toISOString() } : {}),
-                  ...(!closed && moneyChanged ? { amountPaise: toPaise(hire), depositPaise: toPaise(deposit), tokenPaise: toPaise(token) } : {}),
-                },
-              }), tripChanged ? (onTrip ? "Trip extended" : "Booking updated") : moneyChanged ? "Booking amount updated" : "Booking details saved")}
+              onClick={saveBookingDetails}
             >
               {busy === "patch" ? "Saving…" : tripChanged ? (onTrip ? "Save extension" : "Save and re-check availability") : moneyChanged ? "Save amount" : "Save details"}
             </button>
@@ -896,7 +1005,27 @@ export default function BookingDetailPage() {
           <p className="muted bd-section-lead">Additional charges such as extra kilometres or hours.</p>
           {(booking.extras || []).length ? (
             <div className="dd-list" style={{ marginBottom: 12 }}>
-              {booking.extras.map((ex) => <div key={ex.id} className="dd-list-row"><span>{ex.label}</span><b>{rupees(ex.amountPaise)}</b></div>)}
+              {booking.extras.map((ex) => {
+                const draft = extraEdits[ex.id] || { label: ex.label, amount: fromPaise(ex.amountPaise) };
+                const changed = draft.label !== ex.label || toPaise(draft.amount) !== ex.amountPaise;
+                return (
+                  <div key={ex.id} className="dd-list-row" style={{ alignItems: "flex-end" }}>
+                    {can("SALES", "FLEET_OPS", "CITY_MANAGER") && !closed ? (
+                      <>
+                        <label>Description<input value={draft.label} onChange={(e) => setExtraEdits({ ...extraEdits, [ex.id]: { ...draft, label: e.target.value } })} /></label>
+                        <label>Amount (₹)<input type="number" min="1" value={draft.amount} onChange={(e) => setExtraEdits({ ...extraEdits, [ex.id]: { ...draft, amount: e.target.value } })} /></label>
+                        <button type="button" className="ghost sm" disabled={Boolean(busy) || !changed || !draft.label.trim() || !(Number(draft.amount) > 0)} onClick={() => act(`extra-${ex.id}`, () => api(`/v1/admin/bookings/${booking.id}/extras/${ex.id}`, { method: "PATCH", body: { label: draft.label.trim(), amountPaise: toPaise(draft.amount) } }), "Extra updated")}>Save</button>
+                        <button type="button" className="ghost sm" disabled={Boolean(busy)} onClick={() => act(`extra-del-${ex.id}`, () => api(`/v1/admin/bookings/${booking.id}/extras/${ex.id}`, { method: "DELETE" }), "Extra removed")}>Remove</button>
+                      </>
+                    ) : (
+                      <>
+                        <span>{ex.label}</span>
+                        <b>{rupees(ex.amountPaise)}</b>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ) : null}
           {can("SALES", "FLEET_OPS", "CITY_MANAGER") ? (
@@ -1529,5 +1658,6 @@ export default function BookingDetailPage() {
       <CustomerDetailsModal open={profileOpen} userId={booking.user?.id} onClose={() => setProfileOpen(false)} />
       <ImageLightbox open={Boolean(preview?.src)} src={preview?.src} alt={preview?.alt} onClose={() => setPreview(null)} />
     </div>
+    </SidePanel>
   );
 }

@@ -158,10 +158,33 @@ export function duplicateKycKinds(docs) {
   return [...byUrl.values()].filter((kinds) => kinds.length > 1);
 }
 
-export function paymentMethod(payment) {
+export const PAY_METHOD_NAMES = { CASH: "Cash", UPI: "UPI", CARD: "Card", BANK: "Bank transfer", OTHER: "Other" };
+export const PAY_METHODS = [
+  ["CASH", "Cash"],
+  ["UPI", "UPI"],
+  ["CARD", "Card"],
+  ["BANK", "Bank transfer"],
+  ["OTHER", "Other"],
+];
+
+export function isOfflinePayment(payment) {
+  return String(payment?.razorpayOrderId || "").startsWith("offline_");
+}
+
+export function paymentMethodCode(payment) {
+  const fromAttempt = [...(payment?.attempts || [])].reverse().map((row) => row?.payload?.method).find(Boolean);
+  if (fromAttempt) return String(fromAttempt).toUpperCase();
   const order = String(payment?.razorpayOrderId || "");
-  if (!order.startsWith("offline_")) return payment?.kind === "WALLET" ? "Wallet" : "Online";
-  const method = order.split("_")[2];
-  const names = { CASH: "Cash", UPI: "UPI", CARD: "Card", BANK: "Bank transfer", OTHER: "Other" };
-  return names[method] ? `Offline · ${names[method]}` : "Offline";
+  if (order.startsWith("offline_")) return order.split("_")[2] || "CASH";
+  return "";
+}
+
+export function paymentReference(payment) {
+  return [...(payment?.attempts || [])].reverse().map((row) => row?.payload?.reference).find(Boolean) || "";
+}
+
+export function paymentMethod(payment) {
+  if (!isOfflinePayment(payment)) return payment?.kind === "WALLET" ? "Wallet" : "Online";
+  const method = paymentMethodCode(payment);
+  return PAY_METHOD_NAMES[method] ? `Offline · ${PAY_METHOD_NAMES[method]}` : "Offline";
 }

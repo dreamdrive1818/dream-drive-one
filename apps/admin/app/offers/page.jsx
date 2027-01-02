@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const RENTAL_TYPES = [
   "",
@@ -32,6 +33,7 @@ export default function Page() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(emptyForm());
+  const [showForm, setShowForm] = useState(false);
 
   function load() {
     api("/v1/admin/offers")
@@ -66,6 +68,7 @@ export default function Page() {
         },
       });
       setForm(emptyForm());
+      setShowForm(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -96,9 +99,26 @@ export default function Page() {
       </p>
       {error && <p className="err">{error}</p>}
 
-      <div className="card" style={{ marginBottom: 16 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <button type="button" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>Create offer</button>
+      </div>
+      <SidePanel
+        open={showForm}
+        wide
+        title="Create offer"
+        subtitle="Campaign code and date window"
+        onClose={() => { setShowForm(false); setForm(emptyForm()); }}
+        busy={busy}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={() => { setShowForm(false); setForm(emptyForm()); }}>Cancel</button>
+            <button type="submit" form="offer-form" disabled={busy}>Create</button>
+          </>
+        }
+      >
+      <div className="card">
         <h3>Create offer</h3>
-        <form onSubmit={create} className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+        <form id="offer-form" onSubmit={create} className="row" style={{ flexWrap: "wrap", gap: 8 }}>
           <input
             required
             placeholder="CODE"
@@ -159,11 +179,9 @@ export default function Page() {
             value={form.minDays}
             onChange={(e) => setForm({ ...form, minDays: e.target.value })}
           />
-          <button type="submit" disabled={busy}>
-            Create
-          </button>
         </form>
       </div>
+      </SidePanel>
 
       <div className="card">
         <table>

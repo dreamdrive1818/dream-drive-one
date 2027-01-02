@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import MediaPicker from "../../components/MediaPicker";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY_CARD = {
   name: "",
@@ -31,6 +32,7 @@ export default function GetawaysPage() {
   const [cards, setCards] = useState([]);
   const [form, setForm] = useState(EMPTY_CARD);
   const [editingId, setEditingId] = useState("");
+  const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState("");
   const [sectionMsg, setSectionMsg] = useState("");
   const [savingSection, setSavingSection] = useState(false);
@@ -58,7 +60,14 @@ export default function GetawaysPage() {
 
   useEffect(load, []);
 
+  function closeForm() {
+    setEditingId("");
+    setForm(EMPTY_CARD);
+    setShowForm(false);
+  }
+
   function edit(row) {
+    setShowForm(true);
     setEditingId(row.id);
     setForm({
       name: row.name || "",
@@ -93,8 +102,7 @@ export default function GetawaysPage() {
     try {
       if (editingId) await api(`/v1/admin/cms/getaways/cards/${editingId}`, { method: "PATCH", body: form });
       else await api("/v1/admin/cms/getaways/cards", { method: "POST", body: form });
-      setForm(EMPTY_CARD);
-      setEditingId("");
+      closeForm();
       load();
     } catch (err) {
       setError(err.message);
@@ -142,7 +150,22 @@ export default function GetawaysPage() {
         </div>
       </form>
 
-      <form className="card" onSubmit={saveCard} style={{ marginBottom: 16 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <button type="button" onClick={() => { setEditingId(""); setForm(EMPTY_CARD); setShowForm(true); }}>Add destination</button>
+      </div>
+      <SidePanel
+        open={showForm}
+        title={editingId ? "Edit destination" : "Add destination"}
+        subtitle={editingId ? form.name : "Homepage getaway card"}
+        onClose={closeForm}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={closeForm}>Cancel</button>
+            <button type="submit" form="getaway-form">{editingId ? "Update destination" : "Add destination"}</button>
+          </>
+        }
+      >
+      <form id="getaway-form" className="card" onSubmit={saveCard}>
         <h3>{editingId ? "Edit destination" : "New destination"}</h3>
         <div className="row">
           <label>Name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
@@ -163,15 +186,8 @@ export default function GetawaysPage() {
           <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} />
           Published
         </label>
-        <div className="row">
-          <button type="submit">{editingId ? "Update destination" : "Add destination"}</button>
-          {editingId ? (
-            <button type="button" className="ghost" onClick={() => { setEditingId(""); setForm(EMPTY_CARD); }}>
-              Cancel
-            </button>
-          ) : null}
-        </div>
       </form>
+      </SidePanel>
 
       <div className="card">
         <table>

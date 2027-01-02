@@ -2,12 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api, getOpsBranch } from "../lib/api";
-import { fromPaise, label, rupees, toLocalInput, toPaise } from "../lib/format";
+import { PAY_METHODS, fromPaise, label, rupees, toLocalInput, toPaise } from "../lib/format";
 import { notify } from "../lib/toast";
 import { useCan } from "../lib/use-roles";
-import { PAY_METHODS } from "./BookingPayments";
 import CustomerFields, { EMPTY_ADDRESS, addressPayload } from "./CustomerFields";
-import Modal from "./Modal";
+import SidePanel from "./SidePanel";
 
 const RENTAL_TYPES = ["SELF_DRIVE", "WITH_DRIVER_LOCAL", "WITH_DRIVER_INTERCITY", "AIRPORT", "OUTSTATION", "ONE_WAY"];
 const STEPS = ["Customer", "Trip", "Payment"];
@@ -54,7 +53,7 @@ function defaults(offline) {
 
 export default function NewBookingModal({ open, offline = false, onClose, onCreated }) {
   const can = useCan();
-  const canRecord = can("FINANCE", "BRANCH_MANAGER");
+  const canRecord = can("SALES", "CITY_MANAGER", "FINANCE", "BRANCH_MANAGER");
   const [form, setForm] = useState(() => defaults(offline));
   const [step, setStep] = useState(0);
   const [options, setOptions] = useState({ cars: [], vehicles: [], branches: [] });
@@ -288,7 +287,14 @@ export default function NewBookingModal({ open, offline = false, onClose, onCrea
   ].filter(Boolean);
 
   return (
-    <Modal open={open} title={form.offline ? "New offline booking" : "New booking"} onClose={onClose} wide busy={Boolean(busy)}>
+    <SidePanel
+      open={open}
+      wide
+      title={form.offline ? "New offline booking" : "New booking"}
+      subtitle={form.offline ? "Walk-in and counter payment" : "Send the customer through the online flow"}
+      busy={Boolean(busy)}
+      onClose={onClose}
+    >
       <form onSubmit={submit} noValidate>
         <div className="dd-seg" style={{ marginBottom: 14 }}>
           <button type="button" className={!form.offline ? "is-active" : ""} onClick={() => set({ offline: false, payMode: "online", invite: true })}>Online process</button>
@@ -526,6 +532,6 @@ export default function NewBookingModal({ open, offline = false, onClose, onCrea
           <button type="submit" disabled={Boolean(busy)}>{busy || (step < 2 ? "Continue" : "Create booking")}</button>
         </div>
       </form>
-    </Modal>
+    </SidePanel>
   );
 }

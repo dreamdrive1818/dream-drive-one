@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 export default function ReviewsPage() {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [open, setOpen] = useState(null);
 
   function load() {
     api("/v1/admin/reviews")
@@ -58,7 +60,8 @@ export default function ReviewsPage() {
                 <td>
                   {r.flagged ? "Flagged" : r.published ? "Published" : "Pending"}
                 </td>
-                <td>
+                <td className="row">
+                  <button type="button" className="ghost" onClick={() => setOpen(r)}>View</button>
                   {r.published ? (
                     <button className="ghost" type="button" disabled={busy === r.id} onClick={() => moderate(r.id, false)}>
                       Unpublish
@@ -79,6 +82,26 @@ export default function ReviewsPage() {
           </tbody>
         </table>
       </div>
+      <SidePanel
+        open={Boolean(open)}
+        title={open ? `${open.rating} / 5` : "Review"}
+        subtitle={open?.user?.profile?.fullName || open?.user?.email || "Guest review"}
+        onClose={() => setOpen(null)}
+        actions={open ? (
+          open.published ? (
+            <button type="button" className="ghost" disabled={busy === open.id} onClick={() => moderate(open.id, false).then(() => setOpen(null))}>Unpublish</button>
+          ) : (
+            <button type="button" disabled={busy === open.id} onClick={() => moderate(open.id, true).then(() => setOpen(null))}>Publish</button>
+          )
+        ) : null}
+      >
+        {open ? (
+          <div className="stack">
+            <p>{open.body || "No written review."}</p>
+            <p className="muted">{open.carModel?.name || "Car"} · {open.booking?.publicId || open.bookingId}</p>
+          </div>
+        ) : null}
+      </SidePanel>
     </div>
   );
 }

@@ -681,6 +681,158 @@ export class PaymentEngine {
     return payment;
   }
 
+  async updateOffline(
+    actor: AuthUser,
+    id: string,
+    body: { amountPaise?: number; kind?: PaymentKind; method?: string; reference?: string }
+  ) {
+    const payment = await prisma.payment.findUnique({
+      where: { id },
+      include: {
+        refunds: true,
+        attempts: true,
+        booking: {
+          include: {
+            pickupBranch: { include: { city: true } },
+            user: { include: { addresses: { where: { isDefault: true }, take: 1 } } },
+          },
+        },
+      },
+    });
+    if (!payment) throw new NotFoundException("Payment not found");
+    if (!bookingInScope(actor, payment.booking)) throw new NotFoundException("Payment not found");
+    if (!payment.razorpayOrderId?.startsWith("offline_")) {
+      throw new BadRequestException("Only counter payments can be edited");
+    }
+    if (!["SUCCESS", "PARTIALLY_REFUNDED"].includes(payment.status)) {
+      throw new BadRequestException("Only received payments can be edited");
+    }
+
+    const refunded = payment.refunds.reduce((sum, row) => sum + row.amountPaise, 0);
+    const amountPaise = body.amountPaise == null ? payment.amountPaise : Number(body.amountPaise);
+    if (!Number.isInteger(amountPaise) || amountPaise <= 0) {
+      throw new BadRequestException("Enter a payment amount greater than zero");
+    }
+    if (amountPaise < refunded) {
+      throw new BadRequestException("Amount cannot be less than the amount already refunded");
+    }
+    const kind = (body.kind ?? payment.kind) as PaymentKind;
+    if (!["TOKEN", "BALANCE", "DEPOSIT", "EXTRA", "PENALTY"].includes(kind)) {
+      throw new BadRequestException("Choose a valid payment type");
+    }
+    const currentMethod = String(payment.razorpayOrderId.split("_")[2] || "CASH").toUpperCase();
+    const method = String(body.method || currentMethod).trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 20) || "CASH";
+    const reference = body.reference == null
+      ? String([...(payment.attempts || [])].reverse().map((row) => (row.payload as { reference?: string })?.reference).find(Boolean) || "")
+      : String(body.reference || "").trim().slice(0, 80);
+
+    const updated = await prisma.payment.update({
+      where: { id },
+      data: {
+        kind,
+        amountPaise,
+        razorpayOrderId: `offline_${Date.now()}_${method}_${Math.random().toString(36).slice(2, 7)}`,
+        attempts: { create: { payload: { offline: true, edited: true, method, reference, actorId: actor.id } } },
+      },
+    });
+
+    await this.refreshOfflineInvoice(payment, updated, method, reference);
+
+    if (kind === "DEPOSIT") {
+      await prisma.securityDeposit.upsert({
+        where: { bookingId: payment.bookingId },
+        create: { bookingId: payment.bookingId, amountPaise, held: true },
+        update: { amountPaise, held: true },
+      });
+    } else if (payment.kind === "DEPOSIT") {
+      const stillHeld = await prisma.payment.aggregate({
+        where: { bookingId: payment.bookingId, kind: "DEPOSIT", status: { in: ["SUCCESS", "PARTIALLY_REFUNDED"] }, id: { not: id } },
+        _sum: { amountPaise: true },
+      });
+      if ((stillHeld._sum.amountPaise ?? 0) > 0) {
+        await prisma.securityDeposit.updateMany({
+          where: { bookingId: payment.bookingId },
+          data: { amountPaise: stillHeld._sum.amountPaise ?? 0 },
+        });
+      }
+    }
+
+    if (kind === "TOKEN" || kind === "BALANCE" || payment.kind === "TOKEN" || payment.kind === "BALANCE") {
+      try {
+        await this.bookings.paymentCaptured(payment.bookingId);
+      } catch (err) {
+        console.error("paymentCaptured after payment edit failed", id, err);
+      }
+    }
+
+    await invalidateUserBookings(payment.booking.userId);
+    await prisma.auditLog.create({
+      data: {
+        actorId: actor.id,
+        action: "payment.offline.update",
+        entity: "Payment",
+        entityId: payment.id,
+        payload: { before: { amountPaise: payment.amountPaise, kind: payment.kind }, after: { amountPaise, kind, method, reference } },
+      },
+    }).catch(() => undefined);
+    return updated;
+  }
+
+  private async refreshOfflineInvoice(
+    before: { bookingId: string; amountPaise: number; createdAt: Date; kind: PaymentKind },
+    after: { bookingId: string; amountPaise: number; kind: PaymentKind },
+    method: string,
+    reference: string
+  ) {
+    const invoices = await prisma.invoice.findMany({
+      where: { bookingId: before.bookingId, amountPaise: before.amountPaise },
+      include: { lines: true },
+    });
+    if (!invoices.length) return;
+    const invoice = invoices.reduce((best, row) => {
+      const delta = Math.abs(row.createdAt.getTime() - before.createdAt.getTime());
+      const bestDelta = Math.abs(best.createdAt.getTime() - before.createdAt.getTime());
+      return delta < bestDelta ? row : best;
+    });
+    const booking = await prisma.booking.findUnique({
+      where: { id: after.bookingId },
+      include: {
+        pickupBranch: { include: { city: true } },
+        user: { include: { addresses: { where: { isDefault: true }, take: 1 } } },
+      },
+    });
+    const supplierState = booking?.pickupBranch?.city?.state ?? SUPPLIER_STATE;
+    const customerState = booking?.user?.addresses?.[0]?.state ?? supplierState;
+    const gstPaise = Math.round(after.amountPaise * GST_RATE);
+    const sameState = supplierState.toUpperCase() === customerState.toUpperCase();
+    const cgstPaise = sameState ? Math.round(gstPaise / 2) : 0;
+    const sgstPaise = sameState ? gstPaise - cgstPaise : 0;
+    const igstPaise = sameState ? 0 : gstPaise;
+    const gstLines = sameState
+      ? [
+          { label: "CGST 9%", amountPaise: cgstPaise },
+          { label: "SGST 9%", amountPaise: sgstPaise },
+        ]
+      : [{ label: "IGST 18%", amountPaise: igstPaise }];
+    const lineLabel = `${after.kind} payment (${method}${reference ? ` ${reference}` : ""})`;
+    await prisma.$transaction([
+      prisma.invoiceLine.deleteMany({ where: { invoiceId: invoice.id } }),
+      prisma.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          amountPaise: after.amountPaise,
+          gstPaise,
+          cgstPaise,
+          sgstPaise,
+          igstPaise,
+          supplierState,
+          customerState,
+          lines: { create: [{ label: lineLabel, amountPaise: after.amountPaise - gstPaise }, ...gstLines] },
+        },
+      }),
+    ]);
+  }
+
   // ─── Admin: refund (with Razorpay API) ──────────────
 
   async refund(id: string, amountPaise?: number, meta?: { actorId?: string; reason?: string }) {
@@ -1064,6 +1216,7 @@ export class PaymentEngine {
       include: {
         booking: { select: { publicId: true, rentalType: true, userId: true } },
         refunds: true,
+        attempts: true,
       },
       orderBy: { createdAt: "desc" },
       take: 500,

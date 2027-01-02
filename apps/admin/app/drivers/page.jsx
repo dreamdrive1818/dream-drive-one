@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY = { fullName: "", phone: "", branchId: "", active: true };
 const DOC_KINDS = ["DL", "BADGE", "ID", "POLICE_VERIFICATION"];
@@ -38,6 +39,7 @@ export default function DriversPage() {
   const [branches, setBranches] = useState([]);
   const [form, setForm] = useState(EMPTY);
   const [editingId, setEditingId] = useState("");
+  const [showForm, setShowForm] = useState(false);
   const [openId, setOpenId] = useState("");
   const [detail, setDetail] = useState(null);
   const [filter, setFilter] = useState({ branchId: "", active: "", q: "" });
@@ -85,7 +87,20 @@ export default function DriversPage() {
     if (tab === "availability") loadAvailability();
   }, [tab, filter.branchId]);
 
+  function closeForm() {
+    setEditingId("");
+    setForm(EMPTY);
+    setShowForm(false);
+  }
+
+  function closeManage() {
+    setOpenId("");
+    setDetail(null);
+  }
+
   function edit(row) {
+    closeManage();
+    setShowForm(true);
     setEditingId(row.id);
     setForm({
       fullName: row.fullName || "",
@@ -113,8 +128,7 @@ export default function DriversPage() {
       } else {
         await api("/v1/admin/drivers", { method: "POST", body: form });
       }
-      setForm(EMPTY);
-      setEditingId("");
+      closeForm();
       load();
     } catch (err) {
       setError(err.message);
@@ -237,9 +251,25 @@ export default function DriversPage() {
 
       {tab === "roster" && (
         <div className="stack">
+          <div className="row">
+            <button type="button" onClick={() => { closeManage(); setEditingId(""); setForm(EMPTY); setShowForm(true); }}>Add driver</button>
+          </div>
+          <SidePanel
+            open={showForm}
+            title={editingId ? "Edit chauffeur" : "Add chauffeur"}
+            subtitle={editingId ? form.fullName : "Chauffeur roster"}
+            onClose={closeForm}
+            busy={busy}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={closeForm}>Cancel</button>
+                <button type="submit" form="driver-form" disabled={busy}>{editingId ? "Save" : "Add driver"}</button>
+              </>
+            }
+          >
           <div className="card">
             <h3>{editingId ? "Edit chauffeur" : "Add chauffeur"}</h3>
-            <form onSubmit={save}>
+            <form id="driver-form" onSubmit={save}>
               <div className="row">
                 <label>
                   Name
@@ -282,25 +312,9 @@ export default function DriversPage() {
                   Active
                 </label>
               </div>
-              <div className="row">
-                <button type="submit" disabled={busy}>
-                  {editingId ? "Save" : "Add driver"}
-                </button>
-                {editingId && (
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => {
-                      setEditingId("");
-                      setForm(EMPTY);
-                    }}
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
             </form>
           </div>
+          </SidePanel>
 
           <div className="card">
             <div className="row" style={{ marginBottom: 12 }}>
@@ -387,12 +401,12 @@ export default function DriversPage() {
                           type="button"
                           className="ghost"
                           onClick={() => {
-                            const next = openId === row.id ? "" : row.id;
-                            setOpenId(next);
-                            if (next) loadDetail(row.id);
+                            closeForm();
+                            setOpenId(row.id);
+                            loadDetail(row.id);
                           }}
                         >
-                          {openId === row.id ? "Hide" : "Manage"}
+                          Manage
                         </button>
                         <button type="button" className="ghost" onClick={() => edit(row)}>
                           Edit
@@ -408,7 +422,15 @@ export default function DriversPage() {
             </table>
           </div>
 
-          {openRow && (
+          <SidePanel
+            open={Boolean(openId)}
+            wide
+            title={openRow?.fullName || "Chauffeur"}
+            subtitle={openRow ? `${openRow.phone} · ${openRow.branch?.city?.name || ""}` : "Loading papers and leave"}
+            onClose={closeManage}
+            actions={openRow ? <button type="button" className="ghost sm" onClick={() => edit(openRow)}>Edit</button> : null}
+          >
+          {openRow ? (
             <div className="card">
               <h3>
                 {openRow.fullName} · {openRow.phone}
@@ -523,7 +545,10 @@ export default function DriversPage() {
                 </button>
               </div>
             </div>
+          ) : (
+            <p className="muted">Loading chauffeur…</p>
           )}
+          </SidePanel>
         </div>
       )}
 

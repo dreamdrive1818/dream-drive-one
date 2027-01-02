@@ -4,7 +4,7 @@ import Link from "next/link";
 import { api } from "../../lib/api";
 import { dateOnly, dateTime, label } from "../../lib/format";
 import KycReview, { KycPill } from "../../components/KycReview";
-import Modal from "../../components/Modal";
+import SidePanel from "../../components/SidePanel";
 
 const FILTERS = ["PENDING", "ALL", "APPROVED", "REJECTED", "NOT_STARTED"];
 
@@ -116,18 +116,24 @@ export default function KycPage() {
         </table>
       </div>
 
-      <Modal open={Boolean(open)} title={open ? `KYC · ${open.user?.profile?.fullName || open.user?.email}` : ""} onClose={() => setOpenId("")} wide>
+      <SidePanel
+        open={Boolean(open)}
+        wide
+        title={open ? `KYC · ${open.user?.profile?.fullName || open.user?.email}` : "KYC"}
+        subtitle={open?.user?.email || "Review licence and ID papers"}
+        onClose={() => setOpenId("")}
+        actions={open?.bookingId ? <Link className="btn ghost" href={`/bookings/${open.bookingId}?tab=kyc`}>Open booking</Link> : null}
+      >
         {open ? (
           <div className="stack">
             <div className="row muted">
               <span>{open.user?.email}</span>
               {open.user?.phone ? <span>· {open.user.phone}</span> : null}
-              {open.bookingId ? <Link className="dd-id" href={`/bookings/${open.bookingId}?tab=kyc`}>Open booking {open.booking?.publicId}</Link> : null}
             </div>
             <KycReview kyc={open} onChanged={load} />
           </div>
         ) : null}
-      </Modal>
+      </SidePanel>
     </div>
   );
 }

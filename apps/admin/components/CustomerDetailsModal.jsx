@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { dateOnly, label, rupees } from "../lib/format";
-import Modal from "./Modal";
+import SidePanel from "./SidePanel";
 
 function noteText(n) {
   const p = n?.payload || {};
@@ -45,7 +45,14 @@ export default function CustomerDetailsModal({ open, userId, onClose }) {
   const notes = data?.notes || [];
 
   return (
-    <Modal open={open} title="Customer details" onClose={onClose} wide>
+    <SidePanel
+      open={open}
+      wide
+      title="Customer details"
+      subtitle={data?.fullName || data?.email || "Profile, KYC, and recent trips"}
+      onClose={onClose}
+      actions={userId ? <Link href={`/customers/${userId}`} className="btn ghost" onClick={onClose}>Open full profile</Link> : null}
+    >
       {busy && !data ? <p className="muted">Loading…</p> : null}
       {error ? <p className="err">{error}</p> : null}
       {data ? (
@@ -104,11 +111,8 @@ export default function CustomerDetailsModal({ open, userId, onClose }) {
               ))}
             </div>
           )}
-          <div className="row dd-modal-foot">
-            <Link href={`/customers/${userId}`} className="btn ghost" onClick={onClose}>Open full profile</Link>
-          </div>
         </div>
       ) : null}
-    </Modal>
+    </SidePanel>
   );
 }

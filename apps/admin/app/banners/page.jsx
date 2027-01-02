@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import MediaPicker from "../../components/MediaPicker";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY = {
   title: "",
@@ -18,6 +19,7 @@ export default function BannersPage() {
   const [rows, setRows] = useState([]);
   const [form, setForm] = useState(EMPTY);
   const [editingId, setEditingId] = useState("");
+  const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState("");
 
   function load() {
@@ -25,7 +27,14 @@ export default function BannersPage() {
   }
   useEffect(load, []);
 
+  function closeForm() {
+    setEditingId("");
+    setForm(EMPTY);
+    setShowForm(false);
+  }
+
   function edit(row) {
+    setShowForm(true);
     setEditingId(row.id);
     setForm({
       title: row.title || "",
@@ -44,8 +53,7 @@ export default function BannersPage() {
     try {
       if (editingId) await api(`/v1/admin/cms/banners/${editingId}`, { method: "PATCH", body: form });
       else await api("/v1/admin/cms/banners", { method: "POST", body: form });
-      setForm(EMPTY);
-      setEditingId("");
+      closeForm();
       load();
     } catch (err) {
       setError(err.message);
@@ -60,7 +68,22 @@ export default function BannersPage() {
         Use <a href="/theme">Theme</a> to switch Winter / Monsoon and keep titles aligned with the look.
       </p>
       {error && <p className="err">{error}</p>}
-      <form className="card" onSubmit={save} style={{ marginBottom: 16 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <button type="button" onClick={() => { setEditingId(""); setForm(EMPTY); setShowForm(true); }}>Add banner</button>
+      </div>
+      <SidePanel
+        open={showForm}
+        title={editingId ? "Edit banner" : "Add banner"}
+        subtitle={editingId ? form.title : "Homepage and promo banners"}
+        onClose={closeForm}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={closeForm}>Cancel</button>
+            <button type="submit" form="banner-form">{editingId ? "Update banner" : "Add banner"}</button>
+          </>
+        }
+      >
+      <form id="banner-form" className="card" onSubmit={save}>
         <h3>{editingId ? "Edit banner" : "New banner"}</h3>
         <div className="row">
           <label>Title<input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
@@ -78,11 +101,8 @@ export default function BannersPage() {
         <label>Image URL<input value={form.imageUrl} onChange={(e) => setForm({ ...form, imageUrl: e.target.value })} required /></label>
         <MediaPicker onPick={(url) => setForm({ ...form, imageUrl: url })} />
         <label>Link<input value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} /></label>
-        <div className="row">
-          <button type="submit">{editingId ? "Update banner" : "Add banner"}</button>
-          {editingId ? <button type="button" className="ghost" onClick={() => { setEditingId(""); setForm(EMPTY); }}>Cancel</button> : null}
-        </div>
       </form>
+      </SidePanel>
       <div className="card">
         <table>
           <thead><tr><th>Title</th><th>Placement</th><th>Active</th><th></th></tr></thead>

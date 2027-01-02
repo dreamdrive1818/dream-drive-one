@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY_JOB = {
   vehicleId: "",
@@ -36,6 +37,8 @@ export default function MaintenancePage() {
   const [form, setForm] = useState(EMPTY_JOB);
   const [shop, setShop] = useState(EMPTY_SHOP);
   const [editingShop, setEditingShop] = useState("");
+  const [showJob, setShowJob] = useState(false);
+  const [showShop, setShowShop] = useState(false);
   const [complete, setComplete] = useState({});
 
   const roles = me?.roles || [];
@@ -79,6 +82,7 @@ export default function MaintenancePage() {
         },
       });
       setForm(EMPTY_JOB);
+      setShowJob(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -126,6 +130,7 @@ export default function MaintenancePage() {
       else await api("/v1/admin/workshops", { method: "POST", body });
       setShop(EMPTY_SHOP);
       setEditingShop("");
+      setShowShop(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -149,7 +154,24 @@ export default function MaintenancePage() {
       {tab === "jobs" && (
         <>
           {canWrite && (
-            <form className="card" onSubmit={saveJob}>
+            <div className="row">
+              <button type="button" onClick={() => { setForm(EMPTY_JOB); setShowJob(true); }}>Create job</button>
+            </div>
+          )}
+          <SidePanel
+            open={showJob}
+            wide
+            title="Create job"
+            subtitle="Workshop window and parts"
+            onClose={() => { setShowJob(false); setForm(EMPTY_JOB); }}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowJob(false); setForm(EMPTY_JOB); }}>Cancel</button>
+                <button type="submit" form="job-form">Save job</button>
+              </>
+            }
+          >
+            <form id="job-form" className="card" onSubmit={saveJob}>
               <h3>Create job</h3>
               <div className="row">
                 <label>
@@ -221,9 +243,8 @@ export default function MaintenancePage() {
                 Notes
                 <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
               </label>
-              <button type="submit">Save job</button>
             </form>
-          )}
+          </SidePanel>
 
           <div className="card">
             <div className="row" style={{ justifyContent: "space-between" }}>
@@ -310,7 +331,23 @@ export default function MaintenancePage() {
       {tab === "shops" && (
         <>
           {canWrite && (
-            <form className="card" onSubmit={saveShop}>
+            <div className="row">
+              <button type="button" onClick={() => { setEditingShop(""); setShop(EMPTY_SHOP); setShowShop(true); }}>Add workshop</button>
+            </div>
+          )}
+          <SidePanel
+            open={showShop}
+            title={editingShop ? "Edit workshop" : "Add workshop"}
+            subtitle={editingShop ? shop.name : "Service partner"}
+            onClose={() => { setShowShop(false); setEditingShop(""); setShop(EMPTY_SHOP); }}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowShop(false); setEditingShop(""); setShop(EMPTY_SHOP); }}>Cancel</button>
+                <button type="submit" form="shop-form">{editingShop ? "Save workshop" : "Create workshop"}</button>
+              </>
+            }
+          >
+            <form id="shop-form" className="card" onSubmit={saveShop}>
               <h3>{editingShop ? "Edit workshop" : "Add workshop"}</h3>
               <div className="row">
                 <label>
@@ -335,14 +372,8 @@ export default function MaintenancePage() {
                   </select>
                 </label>
               </div>
-              <button type="submit">{editingShop ? "Save workshop" : "Create workshop"}</button>
-              {editingShop && (
-                <button type="button" className="ghost" onClick={() => { setEditingShop(""); setShop(EMPTY_SHOP); }}>
-                  Cancel
-                </button>
-              )}
             </form>
-          )}
+          </SidePanel>
           <div className="card">
             <h3>Workshops</h3>
             <table>
@@ -364,6 +395,7 @@ export default function MaintenancePage() {
                           className="ghost"
                           onClick={() => {
                             setEditingShop(w.id);
+                            setShowShop(true);
                             setShop({
                               name: w.name,
                               address: w.address,

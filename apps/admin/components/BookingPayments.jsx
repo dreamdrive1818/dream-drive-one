@@ -1,18 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, openPdf } from "../lib/api";
-import { dateTime, fromPaise, label, paymentMethod, rupees, toPaise } from "../lib/format";
+import { PAY_METHODS, dateTime, fromPaise, isOfflinePayment, label, paymentMethod, rupees, toPaise } from "../lib/format";
 import { notify } from "../lib/toast";
 import { useCan } from "../lib/use-roles";
+import PaymentEditPanel from "./PaymentEditPanel";
 
-export const PAY_METHODS = [
-  ["CASH", "Cash"],
-  ["UPI", "UPI"],
-  ["CARD", "Card"],
-  ["BANK", "Bank transfer"],
-  ["OTHER", "Other"],
-];
+export { PAY_METHODS };
+
+const PAY_KINDS = ["TOKEN", "BALANCE", "DEPOSIT", "EXTRA", "PENALTY"];
 
 export function paymentSummary(booking) {
   const paid = (booking.payments || []).filter((p) => p.status === "SUCCESS" || p.status === "PARTIALLY_REFUNDED");
@@ -24,9 +21,10 @@ export function paymentSummary(booking) {
   return { hire, deposit, total, due: Math.max(0, (booking.amountPaise || 0) - hire), waived, hasToken: hire > 0 };
 }
 
-export default function BookingPayments({ booking, onChanged, onInvite, canRefund, onRefund }) {
+export default function BookingPayments({ booking, onChanged, onInvite, canRefund, onRefund, canEditAmounts }) {
   const can = useCan();
-  const canRecord = can("FINANCE", "BRANCH_MANAGER");
+  const canRecord = can("SALES", "CITY_MANAGER", "FINANCE", "BRANCH_MANAGER");
+  const canEditPay = canRecord;
   const sum = paymentSummary(booking);
   const refundedTotal = (booking.payments || []).reduce((s, p) => s + (p.refunds || []).reduce((n, r) => n + r.amountPaise, 0), 0);
   const defaultKind = sum.hasToken ? "BALANCE" : "TOKEN";
@@ -34,8 +32,22 @@ export default function BookingPayments({ booking, onChanged, onInvite, canRefun
   const [amount, setAmount] = useState(fromPaise(sum.hasToken ? sum.due : booking.tokenPaise));
   const [method, setMethod] = useState("CASH");
   const [reference, setReference] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [hire, setHire] = useState(fromPaise(booking.amountPaise));
+  const [deposit, setDeposit] = useState(fromPaise(booking.depositPaise));
+  const [token, setToken] = useState(fromPaise(booking.tokenPaise));
+  const [busy, setBusy] = useState("");
+  const [editing, setEditing] = useState(null);
   const closed = ["CANCELLED", "NO_SHOW"].includes(booking.status);
+  const amountsChanged =
+    toPaise(hire) !== booking.amountPaise ||
+    toPaise(deposit) !== booking.depositPaise ||
+    toPaise(token) !== booking.tokenPaise;
+
+  useEffect(() => {
+    setHire(fromPaise(booking.amountPaise));
+    setDeposit(fromPaise(booking.depositPaise));
+    setToken(fromPaise(booking.tokenPaise));
+  }, [booking.amountPaise, booking.depositPaise, booking.tokenPaise]);
 
   function pickKind(next) {
     setKind(next);
@@ -43,9 +55,26 @@ export default function BookingPayments({ booking, onChanged, onInvite, canRefun
     setAmount(suggested ? fromPaise(suggested) : "");
   }
 
+  async function saveAmounts(e) {
+    e.preventDefault();
+    setBusy("amounts");
+    try {
+      await api(`/v1/admin/bookings/${booking.id}`, {
+        method: "PATCH",
+        body: { amountPaise: toPaise(hire), depositPaise: toPaise(deposit), tokenPaise: toPaise(token) },
+      });
+      await onChanged();
+      notify.success("Booking amounts updated");
+    } catch (err) {
+      notify.error(err);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function record(e) {
     e.preventDefault();
-    setBusy(true);
+    setBusy("record");
     try {
       await api("/v1/admin/payments/offline", {
         method: "POST",
@@ -54,11 +83,11 @@ export default function BookingPayments({ booking, onChanged, onInvite, canRefun
       setReference("");
       setAmount("");
       await onChanged();
-      notify.success(`${label(kind)} payment of ${rupees(toPaise(amount))} recorded`);
+      notify.success(`${label(kind)} of ${rupees(toPaise(amount))} received via ${PAY_METHODS.find(([v]) => v === method)?.[1] || method}`);
     } catch (err) {
       notify.error(err);
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
 
@@ -73,6 +102,19 @@ export default function BookingPayments({ booking, onChanged, onInvite, canRefun
         <div><span>Token</span><b>{sum.waived && !sum.hasToken ? "Waived" : rupees(booking.tokenPaise)}</b></div>
       </div>
 
+      {canEditAmounts && !closed ? (
+        <form className="dd-subpanel" onSubmit={saveAmounts}>
+          <h4 className="dd-subhead">Edit booking amounts</h4>
+          <p className="muted">Change the hire, deposit, or token if the trip price was agreed differently.</p>
+          <div className="dd-form-grid">
+            <label>Hire (₹)<input type="number" min="0" step="0.01" value={hire} onChange={(e) => setHire(e.target.value)} /></label>
+            <label>Deposit (₹)<input type="number" min="0" step="0.01" value={deposit} onChange={(e) => setDeposit(e.target.value)} /></label>
+            <label>Token (₹)<input type="number" min="0" step="0.01" value={token} onChange={(e) => setToken(e.target.value)} /></label>
+          </div>
+          <button type="submit" disabled={Boolean(busy) || !amountsChanged}>{busy === "amounts" ? "Saving…" : "Save amounts"}</button>
+        </form>
+      ) : null}
+
       {canRefund && onRefund && (booking.payments || []).some((p) => ["SUCCESS", "PARTIALLY_REFUNDED"].includes(p.status) && (p.refunds || []).reduce((s, r) => s + r.amountPaise, 0) < p.amountPaise) ? (
         <div className="row">
           <button type="button" onClick={() => onRefund()}>Refund booking</button>
@@ -82,11 +124,12 @@ export default function BookingPayments({ booking, onChanged, onInvite, canRefun
       {(booking.payments || []).length ? (
         <div className="dd-table-wrap">
           <table>
-            <thead><tr><th>Type</th><th>Method</th><th>Amount</th><th>Refunded</th><th>Status</th><th>Date</th><th></th></tr></thead>
+            <thead><tr><th>Type</th><th>Received via</th><th>Amount</th><th>Refunded</th><th>Status</th><th>Date</th><th></th></tr></thead>
             <tbody>
               {booking.payments.map((p) => {
                 const refunded = (p.refunds || []).reduce((s, r) => s + r.amountPaise, 0);
                 const canRow = canRefund && onRefund && ["SUCCESS", "PARTIALLY_REFUNDED"].includes(p.status) && refunded < p.amountPaise;
+                const canEditRow = canEditPay && isOfflinePayment(p) && ["SUCCESS", "PARTIALLY_REFUNDED"].includes(p.status);
                 return (
                 <tr key={p.id}>
                   <td>{label(p.kind)}</td>
@@ -95,7 +138,12 @@ export default function BookingPayments({ booking, onChanged, onInvite, canRefun
                   <td>{refunded ? rupees(refunded) : "—"}</td>
                   <td><span className={`status-pill status-${p.status}`}>{label(p.status)}</span></td>
                   <td className="muted">{dateTime(p.createdAt)}</td>
-                  <td>{canRow ? <button type="button" className="ghost sm" onClick={() => onRefund(p.id)}>Refund</button> : null}</td>
+                  <td>
+                    <div className="row">
+                      {canEditRow ? <button type="button" className="ghost sm" onClick={() => setEditing(p)}>Edit</button> : null}
+                      {canRow ? <button type="button" className="ghost sm" onClick={() => onRefund(p.id)}>Refund</button> : null}
+                    </div>
+                  </td>
                 </tr>
                 );
               })}
@@ -105,7 +153,7 @@ export default function BookingPayments({ booking, onChanged, onInvite, canRefun
       ) : (
         <div className="dd-empty">
           <b>No payments yet</b>
-          <p className="muted">Record a payment collected at the counter, or send the customer a link to pay online.</p>
+          <p className="muted">Record a payment received at the counter, or send the customer a link to pay online.</p>
           {onInvite && !closed ? <button type="button" className="ghost" onClick={onInvite}>Email payment link</button> : null}
         </div>
       )}
@@ -126,20 +174,21 @@ export default function BookingPayments({ booking, onChanged, onInvite, canRefun
 
       {!closed && canRecord ? (
         <form className="dd-subpanel" onSubmit={record}>
-          <h4 className="dd-subhead">Record offline payment</h4>
+          <h4 className="dd-subhead">Payment received</h4>
+          <p className="muted">Record money collected at the counter. Choose the payment type and how it was received.</p>
           <div className="dd-form-grid">
             <label>
-              Type
+              Payment type
               <select value={kind} onChange={(e) => pickKind(e.target.value)}>
-                {["TOKEN", "BALANCE", "DEPOSIT", "EXTRA", "PENALTY"].map((k) => <option key={k} value={k}>{label(k)}</option>)}
+                {PAY_KINDS.map((k) => <option key={k} value={k}>{label(k)}</option>)}
               </select>
             </label>
             <label>
-              Amount (₹)
+              Amount received (₹)
               <input type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required />
             </label>
             <label>
-              Method
+              Received via
               <select value={method} onChange={(e) => setMethod(e.target.value)}>
                 {PAY_METHODS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
               </select>
@@ -149,10 +198,21 @@ export default function BookingPayments({ booking, onChanged, onInvite, canRefun
               <input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Receipt or UTR no." />
             </label>
           </div>
-          <button type="submit" disabled={busy || !(Number(amount) > 0)}>{busy ? "Recording…" : "Record payment"}</button>
+          <button type="submit" disabled={Boolean(busy) || !(Number(amount) > 0)}>{busy === "record" ? "Saving…" : "Save payment received"}</button>
         </form>
       ) : null}
-      {!closed && !canRecord ? <p className="muted">Finance, branch managers and super admins can record offline payments.</p> : null}
+      {!closed && !canRecord ? <p className="muted">Sales, finance, city managers, branch managers and super admins can record payments.</p> : null}
+
+      {editing ? (
+        <PaymentEditPanel
+          payment={{ ...editing, booking: { publicId: booking.publicId } }}
+          onClose={() => setEditing(null)}
+          onDone={async () => {
+            setEditing(null);
+            await onChanged();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY = { name: "", email: "", phone: "", active: true };
 
@@ -12,6 +13,7 @@ export default function PartnersPage() {
   const [form, setForm] = useState(EMPTY);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showForm, setShowForm] = useState(false);
 
   const roles = me?.roles || [];
   const canWrite = roles.includes("SUPER_ADMIN") || roles.includes("FINANCE");
@@ -30,6 +32,7 @@ export default function PartnersPage() {
     try {
       await api("/v1/admin/partners", { method: "POST", body: form });
       setForm(EMPTY);
+      setShowForm(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -47,9 +50,26 @@ export default function PartnersPage() {
       {error && <p className="err">{error}</p>}
 
       {canWrite && (
-        <div className="card" style={{ marginBottom: 16 }}>
+        <div className="row" style={{ marginBottom: 12 }}>
+          <button type="button" onClick={() => { setForm(EMPTY); setShowForm(true); }}>Onboard partner</button>
+        </div>
+      )}
+      <SidePanel
+        open={showForm}
+        title="Onboard partner"
+        subtitle="Car owner without a login"
+        onClose={() => { setShowForm(false); setForm(EMPTY); }}
+        busy={busy}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={() => { setShowForm(false); setForm(EMPTY); }}>Cancel</button>
+            <button type="submit" form="partner-form" disabled={busy}>{busy ? "Saving…" : "Create"}</button>
+          </>
+        }
+      >
+        <div className="card">
           <h3>Onboard partner</h3>
-          <form onSubmit={save}>
+          <form id="partner-form" onSubmit={save}>
             <div className="row">
               <label>
                 Name
@@ -64,12 +84,9 @@ export default function PartnersPage() {
                 <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
               </label>
             </div>
-            <button type="submit" disabled={busy}>
-              {busy ? "Saving…" : "Create"}
-            </button>
           </form>
         </div>
-      )}
+      </SidePanel>
 
       <div className="card">
         <table>

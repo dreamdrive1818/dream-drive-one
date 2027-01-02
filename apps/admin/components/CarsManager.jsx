@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import MediaPicker from "./MediaPicker";
+import SidePanel from "./SidePanel";
 
 const EMPTY = {
   name: "",
@@ -49,6 +50,8 @@ export default function CarsManager({ hideTitle = false }) {
     endsOn: "",
   });
   const [error, setError] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [q, setQ] = useState("");
 
   function load() {
     api("/v1/admin/car-models").then(setRows).catch((e) => setError(e.message));
@@ -57,6 +60,7 @@ export default function CarsManager({ hideTitle = false }) {
   useEffect(load, []);
 
   function edit(row) {
+    setShowForm(true);
     setEditingId(row.id);
     setForm({
       name: row.name || "",
@@ -100,6 +104,7 @@ export default function CarsManager({ hideTitle = false }) {
       setForm(EMPTY);
       setImages([]);
       setEditingId("");
+      setShowForm(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -155,13 +160,106 @@ export default function CarsManager({ hideTitle = false }) {
   }
 
   const selected = rows.find((r) => r.id === (editingId || price.carModelId));
+  const query = q.trim().toLowerCase();
+  const visible = rows.filter((c) => !query || String(c.name || "").toLowerCase().includes(query) || String(c.city?.name || "").toLowerCase().includes(query));
+  const publishedCount = rows.filter((c) => c.published).length;
+  const missingPhotos = rows.filter((c) => !c.images?.[0]?.url).length;
+
+  function startAdd() {
+    setEditingId("");
+    setForm(EMPTY);
+    setImages([]);
+    setShowForm(true);
+  }
+
+  function closeForm() {
+    setEditingId("");
+    setForm(EMPTY);
+    setImages([]);
+    setShowForm(false);
+  }
 
   return (
     <div className="stack">
       {!hideTitle && <h2>Car models</h2>}
       {error && <p className="err">{error}</p>}
 
-      <form className="card" onSubmit={save}>
+      <div className="fleet-summary">
+        <div><strong>{visible.length}</strong><span>Models shown</span></div>
+        <div><strong>{publishedCount}</strong><span>Published</span></div>
+        <div><strong>{missingPhotos}</strong><span>Need a photo</span></div>
+        <button type="button" onClick={startAdd}>Add car</button>
+      </div>
+
+      <div className="card fleet-board">
+        <div className="row fleet-toolbar">
+          <input
+            placeholder="Search car or city"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            style={{ maxWidth: 240 }}
+          />
+        </div>
+        <div className="fleet-grid">
+          {visible.map((c) => {
+            const photo = c.images?.[0]?.url || "";
+            return (
+              <article key={c.id} className={`fleet-card${editingId === c.id ? " is-open" : ""}`}>
+                <div className="fleet-card-media">
+                  {photo ? (
+                    <img src={photo} alt={c.name} />
+                  ) : (
+                    <button type="button" className="fleet-photo-empty" onClick={() => edit(c)}>
+                      Add photo
+                    </button>
+                  )}
+                  <span className={`fleet-status ${c.published ? "is-available" : "is-blocked"}`}>
+                    {c.published ? "Published" : "Hidden"}
+                  </span>
+                </div>
+                <div className="fleet-card-body">
+                  <strong>{c.name}</strong>
+                  <p className="muted">{c.city?.name || "No city"} · {c.vehicles?.length ?? 0} plates</p>
+                  <p className="muted">
+                    Token ₹{Math.round((c.tokenPaise ?? 50000) / 100).toLocaleString("en-IN")}
+                    {c.featured ? " · Featured" : ""}
+                  </p>
+                  <p className="muted">
+                    {c.doorstepPickup === false && c.doorstepDrop === false
+                      ? "Branch only"
+                      : `${c.doorstepPickup === false ? "No pickup" : `Pickup ₹${Math.round((c.pickupPaise ?? 0) / 100)}`} · ${c.doorstepDrop === false ? "No drop" : `Drop ₹${Math.round((c.dropPaise ?? 0) / 100)}`}`}
+                  </p>
+                  <div className="row fleet-card-actions">
+                    <button type="button" className="ghost" onClick={() => toggle(c, "published")}>
+                      {c.published ? "Unpublish" : "Publish"}
+                    </button>
+                    <button type="button" className="ghost" onClick={() => toggle(c, "featured")}>
+                      {c.featured ? "Unfeature" : "Feature"}
+                    </button>
+                    <button type="button" onClick={() => edit(c)}>Edit</button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+        {!visible.length ? <p className="muted">No car models match this search.</p> : null}
+      </div>
+
+      <SidePanel
+        open={showForm}
+        wide
+        title={editingId ? "Edit car" : "Add car"}
+        subtitle={editingId ? form.name : "Catalog model customers can book"}
+        onClose={closeForm}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={closeForm}>Cancel</button>
+            <button type="submit" form="car-model-form">{editingId ? "Update car" : "Add car"}</button>
+          </>
+        }
+      >
+      <form id="car-model-form" className="card" onSubmit={save}>
         <h3>{editingId ? "Edit model" : "Add model"}</h3>
         <div className="row">
           <label>Name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value, slug: form.slug || e.target.value.toLowerCase().replace(/\s+/g, "-") })} /></label>
@@ -253,17 +351,10 @@ export default function CarsManager({ hideTitle = false }) {
             ))}
           </div>
         ) : null}
-        <div className="row" style={{ marginTop: 12 }}>
-          <button type="submit">{editingId ? "Update car" : "Add car"}</button>
-          {editingId ? (
-            <button type="button" className="ghost" onClick={() => { setEditingId(""); setForm(EMPTY); setImages([]); }}>
-              Cancel
-            </button>
-          ) : null}
-        </div>
       </form>
 
-      <form className="card" onSubmit={savePrice}>
+      {editingId ? (
+      <form className="card" onSubmit={savePrice} style={{ marginTop: 14 }}>
         <h3>Pricing {selected ? `· ${selected.name}` : ""}</h3>
         <p className="muted">Leave season dates empty for the base rate. Seasonal windows override the base rate while they are active.</p>
         <div className="row">
@@ -317,51 +408,8 @@ export default function CarsManager({ hideTitle = false }) {
           </table>
         ) : null}
       </form>
-
-      <div className="card">
-        <table>
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>City</th>
-              <th>Token</th>
-              <th>Pickup / drop</th>
-              <th>Published</th>
-              <th>Featured</th>
-              <th>Vehicles</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((c) => (
-              <tr key={c.id}>
-                <td>{c.name}</td>
-                <td>{c.city?.name}</td>
-                <td>₹{Math.round((c.tokenPaise ?? 50000) / 100).toLocaleString("en-IN")}</td>
-                <td>
-                  {c.doorstepPickup === false && c.doorstepDrop === false
-                    ? "Branch only"
-                    : `${c.doorstepPickup === false ? "No pickup" : `Pickup ₹${Math.round((c.pickupPaise ?? 0) / 100)}`} · ${c.doorstepDrop === false ? "No drop" : `Drop ₹${Math.round((c.dropPaise ?? 0) / 100)}`}`}
-                </td>
-                <td>
-                  <button type="button" className="ghost" onClick={() => toggle(c, "published")}>
-                    {c.published ? "yes" : "no"}
-                  </button>
-                </td>
-                <td>
-                  <button type="button" className="ghost" onClick={() => toggle(c, "featured")}>
-                    {c.featured ? "yes" : "no"}
-                  </button>
-                </td>
-                <td>{c.vehicles?.length ?? 0}</td>
-                <td>
-                  <button type="button" className="ghost" onClick={() => edit(c)}>Edit</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      ) : null}
+      </SidePanel>
     </div>
   );
 }

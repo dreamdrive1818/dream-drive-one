@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY_PACK = {
   name: "",
@@ -35,6 +36,9 @@ export default function PackagesPage() {
   const [settings, setSettings] = useState({ driverAllowancePerNightPaise: 30000 });
   const [pack, setPack] = useState(EMPTY_PACK);
   const [editingId, setEditingId] = useState("");
+  const [showPack, setShowPack] = useState(false);
+  const [showPair, setShowPair] = useState(false);
+  const [showAirport, setShowAirport] = useState(false);
   const [pair, setPair] = useState({ fromCityId: "", toCityId: "", oneWayPaise: 350000 });
   const [airport, setAirport] = useState({
     cityId: "",
@@ -83,6 +87,7 @@ export default function PackagesPage() {
       else await api("/v1/admin/packages", { method: "POST", body });
       setPack(EMPTY_PACK);
       setEditingId("");
+      setShowPack(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -98,6 +103,7 @@ export default function PackagesPage() {
         body: { ...pair, oneWayPaise: Number(pair.oneWayPaise) },
       });
       setPair({ fromCityId: "", toCityId: "", oneWayPaise: 350000 });
+      setShowPair(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -131,6 +137,7 @@ export default function PackagesPage() {
         active: true,
       });
       setEditingAirport("");
+      setShowAirport(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -170,7 +177,23 @@ export default function PackagesPage() {
 
       {tab === "packages" && (
         <>
-          <form className="card" onSubmit={savePack}>
+          <div className="row">
+            <button type="button" onClick={() => { setEditingId(""); setPack(EMPTY_PACK); setShowPack(true); }}>Add package</button>
+          </div>
+          <SidePanel
+            open={showPack}
+            wide
+            title={editingId ? "Edit package" : "Add package"}
+            subtitle={editingId ? pack.name : "Tour product"}
+            onClose={() => { setShowPack(false); setEditingId(""); setPack(EMPTY_PACK); }}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowPack(false); setEditingId(""); setPack(EMPTY_PACK); }}>Cancel</button>
+                <button type="submit" form="package-form">{editingId ? "Save package" : "Create package"}</button>
+              </>
+            }
+          >
+          <form id="package-form" className="card" onSubmit={savePack}>
             <h3>{editingId ? "Edit package" : "Add package"}</h3>
             <div className="row">
               <label>
@@ -261,22 +284,8 @@ export default function PackagesPage() {
               />
               Published
             </label>
-            <div className="row">
-              <button type="submit">{editingId ? "Save package" : "Create package"}</button>
-              {editingId && (
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    setEditingId("");
-                    setPack(EMPTY_PACK);
-                  }}
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
           </form>
+          </SidePanel>
           <div className="card">
             <table>
               <thead>
@@ -303,6 +312,7 @@ export default function PackagesPage() {
                         className="ghost"
                         onClick={() => {
                           setEditingId(p.id);
+                          setShowPack(true);
                           setPack({
                             name: p.name,
                             slug: p.slug,
@@ -343,7 +353,22 @@ export default function PackagesPage() {
 
       {tab === "pairs" && (
         <>
-          <form className="card" onSubmit={savePair}>
+          <div className="row">
+            <button type="button" onClick={() => { setPair({ fromCityId: "", toCityId: "", oneWayPaise: 350000 }); setShowPair(true); }}>Add city pair</button>
+          </div>
+          <SidePanel
+            open={showPair}
+            title="One-way city pair"
+            subtitle="Intercity return fee"
+            onClose={() => setShowPair(false)}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => setShowPair(false)}>Cancel</button>
+                <button type="submit" form="pair-form">Save pair</button>
+              </>
+            }
+          >
+          <form id="pair-form" className="card" onSubmit={savePair}>
             <h3>One-way city pair</h3>
             <div className="row">
               <label>
@@ -369,8 +394,8 @@ export default function PackagesPage() {
                 <input type="number" value={pair.oneWayPaise} onChange={(e) => setPair({ ...pair, oneWayPaise: e.target.value })} />
               </label>
             </div>
-            <button type="submit">Save pair</button>
           </form>
+          </SidePanel>
           <div className="card">
             <table>
               <thead>
@@ -410,7 +435,27 @@ export default function PackagesPage() {
 
       {tab === "airports" && (
         <>
-          <form className="card" onSubmit={saveAirport}>
+          <div className="row">
+            <button type="button" onClick={() => {
+              setEditingAirport("");
+              setAirport({ cityId: "", name: "", code: "", freeWaitMinutes: 45, waitPaisePerMin: 500, nightSurchargePaise: 20000, nightStartsHour: 22, nightEndsHour: 6, active: true });
+              setShowAirport(true);
+            }}>Add terminal</button>
+          </div>
+          <SidePanel
+            open={showAirport}
+            wide
+            title={editingAirport ? "Edit terminal" : "Add terminal"}
+            subtitle={editingAirport ? airport.name : "Airport pickup"}
+            onClose={() => { setShowAirport(false); setEditingAirport(""); }}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowAirport(false); setEditingAirport(""); }}>Cancel</button>
+                <button type="submit" form="airport-form">{editingAirport ? "Save terminal" : "Create terminal"}</button>
+              </>
+            }
+          >
+          <form id="airport-form" className="card" onSubmit={saveAirport}>
             <h3>{editingAirport ? "Edit terminal" : "Add terminal"}</h3>
             <div className="row">
               <label>
@@ -451,15 +496,8 @@ export default function PackagesPage() {
                 <input type="number" min="0" max="23" value={airport.nightEndsHour} onChange={(e) => setAirport({ ...airport, nightEndsHour: e.target.value })} />
               </label>
             </div>
-            <div className="row">
-              <button type="submit">{editingAirport ? "Save terminal" : "Create terminal"}</button>
-              {editingAirport && (
-                <button type="button" className="ghost" onClick={() => setEditingAirport("")}>
-                  Cancel
-                </button>
-              )}
-            </div>
           </form>
+          </SidePanel>
           <div className="card">
             <table>
               <thead>
@@ -486,6 +524,7 @@ export default function PackagesPage() {
                         className="ghost"
                         onClick={() => {
                           setEditingAirport(a.id);
+                          setShowAirport(true);
                           setAirport({
                             cityId: a.cityId,
                             name: a.name,

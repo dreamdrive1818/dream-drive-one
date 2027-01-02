@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY = { cityId: "", name: "", address: "", active: true };
 
@@ -12,6 +13,7 @@ export default function BranchesPage() {
   const [rows, setRows] = useState([]);
   const [form, setForm] = useState(EMPTY);
   const [editId, setEditId] = useState(null);
+  const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState("");
   const [cityFilter, setCityFilter] = useState("");
 
@@ -44,6 +46,7 @@ export default function BranchesPage() {
         await api("/v1/admin/branches", { method: "POST", body: form });
       }
       setForm(EMPTY);
+      setShowForm(false);
       await load();
     } catch (err) {
       setError(err.message);
@@ -69,7 +72,23 @@ export default function BranchesPage() {
       </p>
       {error && <p className="err">{error}</p>}
       {canWrite && (
-        <form className="card" style={{ marginBottom: 16 }} onSubmit={save}>
+        <div className="row" style={{ marginBottom: 12 }}>
+          <button type="button" onClick={() => { setEditId(null); setForm(EMPTY); setShowForm(true); }}>Add branch</button>
+        </div>
+      )}
+      <SidePanel
+        open={showForm}
+        title={editId ? "Edit branch" : "Add branch"}
+        subtitle={editId ? form.name : "Pickup and drop location"}
+        onClose={() => { setShowForm(false); setEditId(null); setForm(EMPTY); }}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={() => { setShowForm(false); setEditId(null); setForm(EMPTY); }}>Cancel</button>
+            <button type="submit" form="branch-form">{editId ? "Save" : "Create"}</button>
+          </>
+        }
+      >
+        <form id="branch-form" className="card" onSubmit={save}>
           <h3>{editId ? "Edit branch" : "Add branch"}</h3>
           <div className="row">
             <label>
@@ -100,23 +119,8 @@ export default function BranchesPage() {
             />
             Active
           </label>
-          <div className="row">
-            <button type="submit">{editId ? "Save" : "Create"}</button>
-            {editId && (
-              <button
-                type="button"
-                className="ghost"
-                onClick={() => {
-                  setEditId(null);
-                  setForm(EMPTY);
-                }}
-              >
-                Cancel
-              </button>
-            )}
-          </div>
         </form>
-      )}
+      </SidePanel>
       <div className="card">
         <form
           className="row"
@@ -164,6 +168,7 @@ export default function BranchesPage() {
                         className="ghost"
                         onClick={() => {
                           setEditId(b.id);
+                          setShowForm(true);
                           setForm({
                             cityId: b.cityId,
                             name: b.name,

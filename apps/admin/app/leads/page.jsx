@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const STATUSES = ["NEW", "CONTACTED", "QUALIFIED", "BOOKED", "LOST"];
 const SOURCES = ["web", "contact", "whatsapp", "phone", "zoho", "ads", "referral", "walk-in"];
@@ -241,6 +242,14 @@ export default function LeadsPage() {
           </tbody>
         </table>
       </div>
+      <SidePanel
+        open={Boolean(open)}
+        wide
+        title={open?.name || open?.email || "Lead"}
+        subtitle={open ? `${open.status} · ${open.source || "web"}` : "Pipeline detail"}
+        onClose={() => setOpen(null)}
+        busy={busy}
+      >
       {open && (
         <div className="card">
           <h3>{open.name || open.email}</h3>
@@ -406,6 +415,7 @@ export default function LeadsPage() {
           </form>
         </div>
       )}
+      </SidePanel>
     </div>
   );
 }

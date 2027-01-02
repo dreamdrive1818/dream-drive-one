@@ -254,6 +254,11 @@ const PATHS = {
       <path d="M6 6l12 12M18 6L6 18" />
     </>
   ),
+  back: (
+    <>
+      <path d="M15 6 9 12l6 6" />
+    </>
+  ),
   filter: (
     <>
       <path d="M4 5h16l-6 7v5l-4 2v-7L4 5z" />

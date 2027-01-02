@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "../../../../lib/api";
+import SidePanel from "../../../../components/SidePanel";
 
 function inr(paise) {
   return `₹${((Number(paise) || 0) / 100).toLocaleString("en-IN")}`;
@@ -16,6 +17,7 @@ function ymd(value) {
 
 export default function PartnerLedgerPage() {
   const { id } = useParams();
+  const router = useRouter();
   const [me, setMe] = useState(null);
   const [partner, setPartner] = useState(null);
   const [ledger, setLedger] = useState({ entries: [], balancePaise: 0 });
@@ -78,15 +80,15 @@ export default function PartnerLedgerPage() {
   }
 
   return (
+    <SidePanel
+      open
+      wide
+      title={partner?.name ? `${partner.name} ledger` : "Partner ledger"}
+      subtitle={`Balance ${inr(ledger.balancePaise)}`}
+      onClose={() => router.push(`/partners/${id}`)}
+      actions={<Link href="/settlements" className="btn ghost">Settlements</Link>}
+    >
     <div className="stack">
-      <div className="row">
-        <Link href={`/partners/${id}`} className="muted">
-          ← {partner?.name || "Partner"}
-        </Link>
-        <Link href="/settlements" className="btn ghost">
-          Settlements
-        </Link>
-      </div>
       <h2 data-guide="ledger-balance">Ledger</h2>
       <p className="muted">Balance {inr(ledger.balancePaise)}. Hire refunds after a completed trip post as adjustments. CITY_MANAGER can propose a settlement; only Finance can mark it paid.</p>
       {error && <p className="err">{error}</p>}
@@ -162,5 +164,6 @@ export default function PartnerLedgerPage() {
         </table>
       </div>
     </div>
+    </SidePanel>
   );
 }

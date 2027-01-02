@@ -2122,6 +2122,42 @@ export class BookingEngine {
     return this.get(booking.id);
   }
 
+  async updateBookingExtra(bookingId: string, extraId: string, body: ExtraInput) {
+    const booking = await this.require(bookingId);
+    if (["COMPLETED", "CANCELLED", "NO_SHOW"].includes(booking.status)) {
+      throw new BadRequestException("This booking is closed and extras cannot be edited");
+    }
+    const extra = await prisma.bookingExtra.findFirst({ where: { id: extraId, bookingId: booking.id } });
+    if (!extra) throw new NotFoundException("Extra not found");
+    const label = body.label != null ? String(body.label).trim() : extra.label;
+    const amountPaise = body.amountPaise != null ? Number(body.amountPaise) : extra.amountPaise;
+    if (!label) throw new BadRequestException("Enter a description for this extra");
+    if (!Number.isInteger(amountPaise) || amountPaise <= 0) {
+      throw new BadRequestException("Enter an extra amount greater than zero");
+    }
+    await prisma.bookingExtra.update({ where: { id: extra.id }, data: { label, amountPaise } });
+    await prisma.booking.update({
+      where: { id: booking.id },
+      data: { amountPaise: Math.max(0, booking.amountPaise - extra.amountPaise + amountPaise) },
+    });
+    return this.get(booking.id);
+  }
+
+  async deleteBookingExtra(bookingId: string, extraId: string) {
+    const booking = await this.require(bookingId);
+    if (["COMPLETED", "CANCELLED", "NO_SHOW"].includes(booking.status)) {
+      throw new BadRequestException("This booking is closed and extras cannot be edited");
+    }
+    const extra = await prisma.bookingExtra.findFirst({ where: { id: extraId, bookingId: booking.id } });
+    if (!extra) throw new NotFoundException("Extra not found");
+    await prisma.bookingExtra.delete({ where: { id: extra.id } });
+    await prisma.booking.update({
+      where: { id: booking.id },
+      data: { amountPaise: Math.max(0, booking.amountPaise - extra.amountPaise) },
+    });
+    return this.get(booking.id);
+  }
+
   private async priceWindow(input: {
     carModelId: string;
     rentalType: RentalType;
@@ -2874,7 +2910,7 @@ export class BookingEngine {
     return {
       history: { orderBy: { createdAt: "asc" as const } },
       extras: true,
-      payments: { include: { refunds: true }, orderBy: { createdAt: "asc" as const } },
+      payments: { include: { refunds: true, attempts: true }, orderBy: { createdAt: "asc" as const } },
       kycCase: { include: { documents: true } },
       agreements: { include: { envelope: true }, orderBy: { createdAt: "desc" as const } },
       driverAssignment: { include: { driver: { select: { id: true, fullName: true, phone: true } } } },

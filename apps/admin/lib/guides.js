@@ -19,24 +19,24 @@ const GUIDES = {
     step("Need a walkthrough?", "Every section has its own step-by-step guide. Use Guide on that page whenever you need it.", "[data-guide='section-guide']"),
   ]),
   "/bookings": page("Bookings", "Find, filter, and open every rental.", [
-    step("Create a booking", "Use New booking to send the customer through the online flow, or Offline booking for walk-ins and counter payments.", `${MAIN} .page-head, ${MAIN} h2`),
+    step("Create a booking", "Use New booking to send the customer through the online flow, or Offline booking for walk-ins and counter payments.", `${MAIN} .page-head, ${MAIN} h2, .dd-side form`),
     step("Status and dates", "Filter by status, city window, or pickup day before you assign a car.", `${MAIN} .bookings-toolbar, ${MAIN} .row, ${MAIN} form`),
     step("Open a trip", "Click a booking card or row to run handover, KYC, payment, and return tasks.", `${MAIN} .booking-grid, ${MAIN} table, ${MAIN} .card`),
   ]),
   "/bookings/:id": page("Booking detail", "Run one trip from assign to return.", [
-    step("Trip header", "Public id, guest, car, and live status sit at the top.", `${MAIN} .bd-hero, ${MAIN} h2`),
-    step("Checklist", "Each step shows what is done. Click a step to work on it.", `${MAIN} .bd-progress`),
-    step("Task tabs", "Customer, payments, KYC approval, agreement, assignment and handover all happen here. A dot marks steps that still need attention.", `${MAIN} .bd-tabs, ${MAIN} .tabs`),
-    step("Current task", "Actions save instantly and the status updates on its own.", `${MAIN} .bd-section`),
-    step("Edit anything", "Use Edit booking on staff and online trips to change the car, dates, branches, doorstep pickup or drop, amounts, and customer details.", `${MAIN} .bd-hero, ${MAIN} .bd-section`),
-    step("Status", "Follow the next-step button. Status usually moves on its own. Use Correct the status only for a mistake, and reopen a cancelled booking if needed.", `${MAIN} .bd-status-flow, ${MAIN} .bd-section`),
-    step("Refunds", "Cancel with no refund, the policy, a full refund, or any custom amount. You can also refund later from Payments. Completed partner trips post the refund on the final ledger.", `${MAIN} .bd-section`),
-    step("Close the trip", "Record return inspection, settle damage, then the booking completes.", `${MAIN} .bd-jump, ${MAIN} button`),
+    step("Trip header", "Public id, guest, car, and live status sit at the top of the side panel.", `.dd-side .bd-hero, ${MAIN} .bd-hero, ${MAIN} h2`),
+    step("Checklist", "Each step shows what is done. Click a step to work on it.", `.dd-side .bd-progress, ${MAIN} .bd-progress`),
+    step("Task tabs", "Customer, payments, KYC approval, agreement, assignment and handover all happen here. A dot marks steps that still need attention.", `.dd-side .bd-tabs, .dd-side .tabs, ${MAIN} .bd-tabs, ${MAIN} .tabs`),
+    step("Current task", "Actions save instantly and the status updates on its own.", `.dd-side .bd-section, ${MAIN} .bd-section`),
+    step("Edit anything", "Overview is editable: car, dates, branches, doorstep pickup or drop, amounts, flight and notes. Customer, payments, assign and extras each save on their own tab. Payments has Edit booking amounts, Payment received with cash, UPI, card, or bank, and Edit on counter payments.", `.dd-side .dd-side-actions, .dd-side .bd-hero, ${MAIN} .bd-hero, ${MAIN} .bd-section`),
+    step("Status", "Follow the next-step button. Status usually moves on its own. Use Correct the status only for a mistake, and reopen a cancelled booking if needed.", `.dd-side .bd-status-flow, .dd-side .bd-section, ${MAIN} .bd-status-flow, ${MAIN} .bd-section`),
+    step("Refunds", "Cancel with no refund, the policy, a full refund, or any custom amount. You can also refund later from Payments. Completed partner trips post the refund on the final ledger.", `.dd-side .bd-section, ${MAIN} .bd-section`),
+    step("Close the trip", "Record return inspection, settle damage, then the booking completes.", `.dd-side .bd-jump, .dd-side button, ${MAIN} .bd-jump, ${MAIN} button`),
   ]),
   "/fleet": page("Fleet", "Catalog cars and physical plates.", [
     step("Two views", "Car models are what customers book. Vehicles are plates, papers, and status.", `${MAIN} .fleet-switch, ${MAIN} .tabs`),
-    step("Add or edit", "Create a model or plate, set owner as Company or Partner, then save papers.", `${MAIN} form, ${MAIN} .card`),
-    step("Live list", "Search a plate, filter status or branch, then Manage documents and expiry.", `${MAIN} table`),
+    step("Add or edit", "Create a model or plate, set owner as Company or Partner, then save papers.", `${MAIN} .fleet-summary button, .dd-side form, ${MAIN} form, ${MAIN} .card`),
+    step("Live list", "Each car shows its photo. Search a plate, filter status or branch, then Manage documents and expiry.", `${MAIN} .fleet-grid, ${MAIN} .fleet-card`),
   ]),
   "/availability": page("Availability", "Block cars and see free slots.", [
     step("Calendar", "Pick a vehicle or model and scan free, held, and blocked days.", `${MAIN} h2`),
@@ -60,11 +60,11 @@ const GUIDES = {
   ]),
   "/kyc": page("KYC", "Review guest identity before handover.", [
     step("Queue", "Pending cases sit here until staff approve or reject documents.", `${MAIN} h2`),
-    step("Open a case", "Check ID photos and match them to the booking guest.", `${MAIN} table, ${MAIN} .card`),
-    step("Decide", "Open a case and approve it to prepare the agreement, or reject with a clear reason.", `${MAIN} tbody button, ${MAIN} button`),
+    step("Open a case", "Check ID photos and match them to the booking guest.", `.dd-side .card, ${MAIN} table, ${MAIN} .card`),
+    step("Decide", "Open a case and approve it to prepare the agreement, or reject with a clear reason.", `.dd-side button, ${MAIN} tbody button, ${MAIN} button`),
   ]),
   "/agreements": page("Agreements", "Rental PDFs and e-sign status.", [
-    step("Agreement list", "See who has signed and who is still waiting.", `${MAIN} h2`),
+    step("Agreement list", "See who has signed and who is still waiting. Create a draft from the side panel when needed.", `${MAIN} h2, .dd-side form`),
     step("Open a file", "Review the PDF and signature envelope before handover.", `${MAIN} table`),
   ]),
   "/customers": page("Customers", "Guest profiles and trip history.", [
@@ -72,15 +72,15 @@ const GUIDES = {
     step("Open profile", "Check KYC, bookings, wallet, and notes from the customer page.", `${MAIN} table`),
   ]),
   "/customers/:id": page("Customer profile", "One guest, full history.", [
-    step("Identity", "Confirm contact details and KYC status.", `${MAIN} h2`),
-    step("Trips", "Open any booking from this profile to continue ops.", `${MAIN} table, ${MAIN} .card`),
+    step("Identity", "Confirm contact details and KYC status.", `.dd-side h2, ${MAIN} h2`),
+    step("Trips", "Open any booking from this profile to continue ops.", `.dd-side table, .dd-side .card, ${MAIN} table, ${MAIN} .card`),
   ]),
   "/staff": page("Staff", "Roles, locations, and access.", [
-    step("Invite staff", "Create a login, assign role, and lock city or branch.", `${MAIN} h2`),
+    step("Invite staff", "Create a login, assign role, and lock city or branch.", `${MAIN} h2, .dd-side form`),
     step("Access", "Each role sees only its modules. Super admin can open every section.", `${MAIN} table, ${MAIN} .card`),
   ]),
   "/staff/:id": page("Staff profile", "One teammate’s access.", [
-    step("Role and scope", "Update role, city, branch, and password from this page.", `${MAIN} h2`),
+    step("Role and scope", "Update role, city, branch, and password from this page.", `.dd-side h2, ${MAIN} h2`),
   ]),
   "/cities": page("Cities", "Where Dream-Drive operates.", [
     step("City list", "Add or edit a city before branches and cars can go live.", `${MAIN} h2`),
@@ -92,19 +92,19 @@ const GUIDES = {
   ]),
   "/partners": page("Partners", "Car owners, sharing, and cars.", [
     step("Owner list", "Partners have no login. Staff manage cars, commission, and payouts here.", "[data-guide='partners-list'], " + `${MAIN} h2`),
-    step("Onboard", "Create the partner, then open the profile to add bank, contract, and rates.", `${MAIN} form, ${MAIN} .card`),
+    step("Onboard", "Create the partner, then open the profile to add bank, contract, and rates.", `${MAIN} h2, .dd-side form, ${MAIN} .card`),
     step("Open ledger", "Ledger shows earning and Dream-Drive share after a partner trip completes. Use Ledger on a row.", `${MAIN} table`),
   ]),
   "/partners/:id": page("Partner profile", "Contract, sharing, and attached cars.", [
-    step("Balance", "Ledger balance and open damage sit under the partner name.", "[data-guide='partner-balance'], " + `${MAIN} h2`),
-    step("Contract first", "A partner car cannot be assigned without an active contract.", "[data-guide='partner-contract'], " + `${MAIN} .card`),
-    step("Sharing rates", "Set percent or flat commission. New bookings freeze these rates.", "[data-guide='partner-rates'], " + `${MAIN} form`),
-    step("Attach cars", "Attach a plate so it lists as a partner vehicle in Fleet. Open Ledger for earnings.", "[data-guide='partner-cars'], " + `${MAIN} table`),
+    step("Balance", "Ledger balance and open damage sit under the partner name.", "[data-guide='partner-balance'], .dd-side h2, " + `${MAIN} h2`),
+    step("Contract first", "A partner car cannot be assigned without an active contract.", "[data-guide='partner-contract'], .dd-side .card, " + `${MAIN} .card`),
+    step("Sharing rates", "Set percent or flat commission. New bookings freeze these rates.", "[data-guide='partner-rates'], .dd-side form, " + `${MAIN} form`),
+    step("Attach cars", "Attach a plate so it lists as a partner vehicle in Fleet. Open Ledger for earnings.", "[data-guide='partner-cars'], .dd-side table, " + `${MAIN} table`),
   ]),
   "/partners/:id/ledger": page("Partner ledger", "Earnings, commission, and payouts.", [
-    step("Balance", "Positive balance is unpaid partner earning after commission and penalties.", "[data-guide='ledger-balance'], " + `${MAIN} h2`),
-    step("Generate settlement", "Pick a period to bundle unclaimed ledger lines.", "[data-guide='ledger-generate'], " + `${MAIN} form, ${MAIN} .card`),
-    step("Entries", "TRIP_EARNING is gross. COMMISSION is Dream-Drive share. A later hire refund posts ADJUSTMENT rows so the final partner balance follows the money returned.", "[data-guide='ledger-entries'], " + `${MAIN} table`),
+    step("Balance", "Positive balance is unpaid partner earning after commission and penalties.", "[data-guide='ledger-balance'], .dd-side h2, " + `${MAIN} h2`),
+    step("Generate settlement", "Pick a period to bundle unclaimed ledger lines.", "[data-guide='ledger-generate'], .dd-side form, .dd-side .card, " + `${MAIN} form, ${MAIN} .card`),
+    step("Entries", "TRIP_EARNING is gross. COMMISSION is Dream-Drive share. A later hire refund posts ADJUSTMENT rows so the final partner balance follows the money returned.", "[data-guide='ledger-entries'], .dd-side table, " + `${MAIN} table`),
   ]),
   "/tickets": page("Tickets", "Guest support queue.", [
     step("Inbox", "Filter open tickets and assign an owner.", `${MAIN} h2`),
@@ -119,12 +119,12 @@ const GUIDES = {
     step("Delivery", "Use the log to confirm a guest actually received mail.", `${MAIN} table`),
   ]),
   "/payments": page("Payments", "Tokens, balances, refunds.", [
-    step("Money desk", "Match Razorpay collections to bookings.", `${MAIN} h2`),
+    step("Money desk", "Match Razorpay collections to bookings. Record a payment received with type and cash, UPI, card, or bank. Edit a counter payment if the amount was entered wrong.", `${MAIN} h2, .dd-side`),
     step("Refunds", "Open a booking from here, or refund a single payment. Booking refunds can be policy, full, or custom, and they update finance net and the partner ledger.", `${MAIN} table`),
     step("Failures", "Retry or follow up failed tokens before the hold expires.", `${MAIN} table`),
   ]),
   "/settlements": page("Settlements", "Partner period payouts.", [
-    step("Generate", "Create a period for one partner or all active owners.", `${MAIN} form, ${MAIN} h2`),
+    step("Generate", "Create a period for one partner or all active owners.", `${MAIN} h2, .dd-side form`),
     step("Holds", "Open damage holds payout until you recheck.", `${MAIN} table`),
     step("Mark paid", "Finance records UTR after bank transfer. Bank details must be on file.", `${MAIN} table`),
   ]),

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 function toLocalInput(value) {
   const d = value ? new Date(value) : new Date(Date.now() + 30 * 864e5);
@@ -32,6 +33,7 @@ export default function CouponsPage() {
   const [expiry, setExpiry] = useState({});
   const [copied, setCopied] = useState("");
   const [created, setCreated] = useState([]);
+  const [showForm, setShowForm] = useState(false);
 
   function load() {
     api("/v1/admin/coupons")
@@ -69,6 +71,7 @@ export default function CouponsPage() {
       const res = await api("/v1/admin/coupons", { method: "POST", body: payload });
       setCreated(res.coupons || []);
       setForm(emptyForm());
+      setShowForm(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -128,9 +131,31 @@ export default function CouponsPage() {
       </p>
       {error && <p className="err">{error}</p>}
 
-      <div className="card" style={{ marginBottom: 16 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <button type="button" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>Generate coupon</button>
+      </div>
+      {created.length > 0 && (
+        <p className="muted" style={{ marginBottom: 12 }}>
+          Created: {created.map((c) => c.code).join(", ")}
+        </p>
+      )}
+      <SidePanel
+        open={showForm}
+        wide
+        title="Generate coupon"
+        subtitle="Checkout discount code"
+        onClose={() => { setShowForm(false); setForm(emptyForm()); }}
+        busy={busy}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={() => { setShowForm(false); setForm(emptyForm()); }}>Cancel</button>
+            <button type="submit" form="coupon-form" disabled={busy}>{busy ? "Generating…" : "Generate"}</button>
+          </>
+        }
+      >
+      <div className="card">
         <h3>Generate coupon</h3>
-        <form onSubmit={generate} className="row" style={{ flexWrap: "wrap", gap: 8, alignItems: "end" }}>
+        <form id="coupon-form" onSubmit={generate} className="row" style={{ flexWrap: "wrap", gap: 8, alignItems: "end" }}>
           <label style={{ minWidth: 140 }}>
             Code (optional)
             <input
@@ -185,16 +210,9 @@ export default function CouponsPage() {
             />
             Single use (expire after 1 apply)
           </label>
-          <button type="submit" disabled={busy}>
-            {busy ? "Generating…" : "Generate"}
-          </button>
         </form>
-        {created.length > 0 && (
-          <p className="muted" style={{ marginTop: 12 }}>
-            Created: {created.map((c) => c.code).join(", ")}
-          </p>
-        )}
       </div>
+      </SidePanel>
 
       <div className="card">
         <table>

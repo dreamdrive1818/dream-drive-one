@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 export default function MediaPage() {
   const [rows, setRows] = useState([]);
   const [url, setUrl] = useState("");
   const [file, setFile] = useState(null);
   const [error, setError] = useState("");
+  const [showForm, setShowForm] = useState(false);
 
   function load() {
     api("/v1/admin/cms/media").then(setRows).catch((e) => setError(e.message));
@@ -28,6 +30,7 @@ export default function MediaPage() {
         await api("/v1/admin/cms/media", { method: "POST", body: { url, mimeType: "image/jpeg", category: "cms" } });
         setUrl("");
       }
+      setShowForm(false);
       load();
     } catch (err) {
       setError(err.message);
@@ -39,11 +42,26 @@ export default function MediaPage() {
       <h2>Media</h2>
       <p className="muted">Images up to 8 MB. JPEG, PNG, WebP, GIF, SVG, PDF, MP4.</p>
       {error && <p className="err">{error}</p>}
-      <form className="card" onSubmit={create} style={{ marginBottom: 16 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <button type="button" onClick={() => setShowForm(true)}>Add media</button>
+      </div>
+      <SidePanel
+        open={showForm}
+        title="Add media"
+        subtitle="URL or upload"
+        onClose={() => { setShowForm(false); setUrl(""); setFile(null); }}
+        actions={
+          <>
+            <button type="button" className="ghost" onClick={() => { setShowForm(false); setUrl(""); setFile(null); }}>Cancel</button>
+            <button type="submit" form="media-form">Add media</button>
+          </>
+        }
+      >
+      <form id="media-form" className="card" onSubmit={create}>
         <label>Image URL<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" /></label>
         <label>Or upload file<input type="file" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>
-        <button type="submit">Add media</button>
       </form>
+      </SidePanel>
       <div className="card">
         <table>
           <thead><tr><th>Preview</th><th>Type</th><th>Size</th><th></th></tr></thead>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const STATUSES = ["OPEN", "PENDING", "RESOLVED", "CLOSED"];
 
@@ -172,6 +173,14 @@ export default function TicketsPage() {
           </tbody>
         </table>
       </div>
+      <SidePanel
+        open={Boolean(open)}
+        wide
+        title={open?.subject || "Ticket"}
+        subtitle={open ? `${open.user?.email || ""} · ${open.status}` : "Conversation"}
+        onClose={() => setOpen(null)}
+        busy={busy}
+      >
       {open && (
         <div className="card">
           <h3>{open.subject}</h3>
@@ -248,6 +257,7 @@ export default function TicketsPage() {
           </form>
         </div>
       )}
+      </SidePanel>
     </div>
   );
 }

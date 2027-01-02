@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import MediaPicker from "../../components/MediaPicker";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY = {
   title: "",
@@ -24,7 +25,9 @@ export default function BlogsPage() {
   const [comments, setComments] = useState([]);
   const [form, setForm] = useState(EMPTY);
   const [editingId, setEditingId] = useState("");
+  const [showForm, setShowForm] = useState(false);
   const [categoryName, setCategoryName] = useState("");
+  const [showCategory, setShowCategory] = useState(false);
   const [error, setError] = useState("");
 
   function load() {
@@ -34,7 +37,14 @@ export default function BlogsPage() {
   }
   useEffect(load, []);
 
+  function closeForm() {
+    setEditingId("");
+    setForm(EMPTY);
+    setShowForm(false);
+  }
+
   function editPost(p) {
+    setShowForm(true);
     setEditingId(p.id);
     setForm({
       title: p.title || "",
@@ -57,8 +67,7 @@ export default function BlogsPage() {
     try {
       if (editingId) await api(`/v1/admin/cms/blogs/${editingId}`, { method: "PATCH", body: form });
       else await api("/v1/admin/cms/blogs", { method: "POST", body: form });
-      setForm(EMPTY);
-      setEditingId("");
+      closeForm();
       load();
     } catch (err) {
       setError(err.message);
@@ -77,7 +86,23 @@ export default function BlogsPage() {
 
       {tab === "posts" && (
         <div className="stack">
-          <form className="card" onSubmit={savePost}>
+          <div className="row">
+            <button type="button" onClick={() => { setEditingId(""); setForm(EMPTY); setShowForm(true); }}>Add post</button>
+          </div>
+          <SidePanel
+            open={showForm}
+            wide
+            title={editingId ? "Edit post" : "Add post"}
+            subtitle={editingId ? form.title : "Blog copy for the public site"}
+            onClose={closeForm}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={closeForm}>Cancel</button>
+                <button type="submit" form="blog-form">{editingId ? "Update post" : "Save post"}</button>
+              </>
+            }
+          >
+          <form id="blog-form" className="card" onSubmit={savePost}>
             <h3>{editingId ? "Edit post" : "New post"}</h3>
             <div className="row">
               <label>Title<input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value, slug: form.slug || e.target.value.toLowerCase().replace(/\s+/g, "-") })} /></label>
@@ -100,9 +125,8 @@ export default function BlogsPage() {
               <input type="checkbox" checked={form.published} onChange={(e) => setForm({ ...form, published: e.target.checked })} style={{ width: "auto" }} />
               Published
             </label>
-            <button type="submit">{editingId ? "Update post" : "Save post"}</button>
-            {editingId ? <button type="button" className="ghost" onClick={() => { setEditingId(""); setForm(EMPTY); }}>Cancel</button> : null}
           </form>
+          </SidePanel>
           <div className="card">
             <table>
               <thead><tr><th>Title</th><th>Slug</th><th>Published</th><th></th></tr></thead>
@@ -133,10 +157,25 @@ export default function BlogsPage() {
 
       {tab === "categories" && (
         <div className="stack">
-          <form className="card" onSubmit={(e) => { e.preventDefault(); api("/v1/admin/cms/categories", { method: "POST", body: { name: categoryName } }).then(() => { setCategoryName(""); load(); }).catch((err) => setError(err.message)); }}>
+          <div className="row">
+            <button type="button" onClick={() => setShowCategory(true)}>Add category</button>
+          </div>
+          <SidePanel
+            open={showCategory}
+            title="Add category"
+            subtitle="Blog grouping"
+            onClose={() => { setShowCategory(false); setCategoryName(""); }}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={() => { setShowCategory(false); setCategoryName(""); }}>Cancel</button>
+                <button type="submit" form="blog-category-form">Add category</button>
+              </>
+            }
+          >
+          <form id="blog-category-form" className="card" onSubmit={(e) => { e.preventDefault(); api("/v1/admin/cms/categories", { method: "POST", body: { name: categoryName } }).then(() => { setCategoryName(""); setShowCategory(false); load(); }).catch((err) => setError(err.message)); }}>
             <label>Name<input value={categoryName} onChange={(e) => setCategoryName(e.target.value)} /></label>
-            <button type="submit">Add category</button>
           </form>
+          </SidePanel>
           <div className="card">
             <table>
               <thead><tr><th>Name</th><th>Slug</th><th></th></tr></thead>

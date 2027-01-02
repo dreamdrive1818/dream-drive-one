@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api } from "../../lib/api";
 import { ROLE_META, STAFF_ROLES, generateStaffPassword, modulesForRoles, roleLabel } from "../../lib/rbac";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY = {
   email: "",
@@ -73,6 +74,7 @@ export default function StaffPage() {
   const [showCreatePw, setShowCreatePw] = useState(true);
   const [created, setCreated] = useState(null);
   const [revealed, setRevealed] = useState({});
+  const [showCreate, setShowCreate] = useState(false);
 
   const roles = me?.roles || [];
   const isSuper = roles.includes("SUPER_ADMIN");
@@ -196,6 +198,7 @@ export default function StaffPage() {
         roles: ["SUPPORT"],
       });
       setOk(`Staff created. Password: ${password}`);
+      setShowCreate(false);
       await load();
     } catch (err) {
       setError(friendlyError(err.message));
@@ -264,7 +267,10 @@ export default function StaffPage() {
           <h2>Staff & access</h2>
           <p className="muted">Create people, tap the roles they need, and keep their generated password here.</p>
         </div>
-        <span className="staff-count">{rows.length} staff</span>
+        <div className="row">
+          <span className="staff-count">{rows.length} staff</span>
+          {canInvite ? <button type="button" onClick={() => setShowCreate(true)}>Create staff</button> : null}
+        </div>
       </div>
       {error && (
         <p className="err">
@@ -292,9 +298,21 @@ export default function StaffPage() {
         </div>
       )}
       {canInvite && (
-        <div className="card staff-create">
-          <h3>Create staff</h3>
-          <form className="staff-form" onSubmit={sendInvite}>
+      <SidePanel
+        open={showCreate}
+        wide
+        title="Create staff"
+        subtitle="Login, roles, and location"
+        busy={busy}
+        onClose={() => setShowCreate(false)}
+        actions={
+          <>
+            <button type="button" className="ghost" disabled={busy} onClick={() => setShowCreate(false)}>Cancel</button>
+            <button type="submit" form="staff-create-form" disabled={busy}>{busy ? "Creating…" : "Create staff"}</button>
+          </>
+        }
+      >
+          <form id="staff-create-form" className="staff-form" onSubmit={sendInvite}>
             <div className="row">
               <label>
                 Full name
@@ -439,9 +457,8 @@ export default function StaffPage() {
                 ))}
               </div>
             </div>
-            <button type="submit" disabled={busy}>{busy ? "Creating…" : "Create staff"}</button>
           </form>
-        </div>
+      </SidePanel>
       )}
       <div className="card">
         <form
@@ -464,11 +481,10 @@ export default function StaffPage() {
           <div className="staff-dir">
             {rows.map((u) => {
               const staffRoles = (u.roles || []).filter((r) => r !== "CUSTOMER");
-              const open = editing === u.id;
               const shown = revealed[u.id];
               const password = u.issuedPassword || "";
               return (
-                <article key={u.id} className={`staff-person${open ? " is-open" : ""}`}>
+                <article key={u.id} className="staff-person">
                   <div className="staff-avatar">{initials(u.fullName, u.email)}</div>
                   <div className="staff-person-meta">
                   <p className="staff-name">{u.fullName || "—"}</p>
@@ -511,38 +527,6 @@ export default function StaffPage() {
                         )}
                       </div>
                     )}
-                    {open && isSuper && (
-                      <div className="staff-edit">
-                        <div className="role-grid compact">
-                          {roleOptions.map((role) => (
-                            <RoleCard
-                              key={role}
-                              role={role}
-                              compact
-                              checked={editRoles.includes(role)}
-                              onToggle={() => {
-                                setEditRoles((prev) => {
-                                  const has = prev.includes(role);
-                                  const next = has ? prev.filter((r) => r !== role) : [...prev, role];
-                                  return next.length ? next : prev;
-                                });
-                              }}
-                            />
-                          ))}
-                        </div>
-                        <div className="row">
-                          <button type="button" onClick={() => saveRoles(u.id, editRoles)}>Save access</button>
-                          <input
-                            type="text"
-                            placeholder="New password"
-                            value={resetPw}
-                            onChange={(e) => setResetPw(e.target.value)}
-                          />
-                          <button type="button" className="ghost" onClick={() => fillGenerated("reset")}>Generate</button>
-                          <button type="button" className="ghost" onClick={() => setPassword(u.id)}>Save password</button>
-                        </div>
-                      </div>
-                    )}
                   </div>
                   <div className="staff-person-side">
                     <select
@@ -571,12 +555,12 @@ export default function StaffPage() {
                           type="button"
                           className="ghost"
                           onClick={() => {
-                            setEditing(open ? null : u.id);
+                            setEditing(u.id);
                             setEditRoles(staffRoles.length ? staffRoles : ["SUPPORT"]);
                             setResetPw("");
                           }}
                         >
-                          {open ? "Close" : "Edit access"}
+                          Edit access
                         </button>
                       )}
                       {isSuper && me?.id !== u.id && (
@@ -594,6 +578,44 @@ export default function StaffPage() {
           </div>
         )}
       </div>
+      <SidePanel
+        open={Boolean(editing)}
+        wide
+        title="Edit access"
+        subtitle={rows.find((u) => u.id === editing)?.email || "Roles and password"}
+        onClose={() => { setEditing(null); setResetPw(""); }}
+        actions={<button type="button" onClick={() => saveRoles(editing, editRoles)}>Save access</button>}
+      >
+        <div className="staff-edit">
+          <div className="role-grid compact">
+            {roleOptions.map((role) => (
+              <RoleCard
+                key={role}
+                role={role}
+                compact
+                checked={editRoles.includes(role)}
+                onToggle={() => {
+                  setEditRoles((prev) => {
+                    const has = prev.includes(role);
+                    const next = has ? prev.filter((r) => r !== role) : [...prev, role];
+                    return next.length ? next : prev;
+                  });
+                }}
+              />
+            ))}
+          </div>
+          <div className="row">
+            <input
+              type="text"
+              placeholder="New password"
+              value={resetPw}
+              onChange={(e) => setResetPw(e.target.value)}
+            />
+            <button type="button" className="ghost" onClick={() => fillGenerated("reset")}>Generate</button>
+            <button type="button" className="ghost" onClick={() => setPassword(editing)}>Save password</button>
+          </div>
+        </div>
+      </SidePanel>
     </div>
   );
 }

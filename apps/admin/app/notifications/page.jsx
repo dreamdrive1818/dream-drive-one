@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import SidePanel from "../../components/SidePanel";
 
 const EMPTY = { key: "", channel: "email", subject: "", body: "", existing: false };
 
@@ -10,6 +11,7 @@ export default function NotificationsPage() {
   const [logs, setLogs] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [form, setForm] = useState(EMPTY);
+  const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [me, setMe] = useState(null);
@@ -26,7 +28,13 @@ export default function NotificationsPage() {
     load();
   }, []);
 
+  function closeForm() {
+    setForm(EMPTY);
+    setShowForm(false);
+  }
+
   function edit(row) {
+    setShowForm(true);
     setForm({
       key: row.key,
       channel: row.channel || "email",
@@ -47,7 +55,7 @@ export default function NotificationsPage() {
         method: "PUT",
         body: { channel: form.channel, subject: form.subject, body: form.body },
       });
-      setForm(EMPTY);
+      closeForm();
       load();
     } catch (err) {
       setError(err.message);
@@ -127,7 +135,24 @@ export default function NotificationsPage() {
       {tab === "templates" && (
         <>
           {canEdit && (
-            <form className="card" onSubmit={save} style={{ marginBottom: 16 }}>
+            <div className="row" style={{ marginBottom: 12 }}>
+              <button type="button" onClick={() => { setForm(EMPTY); setShowForm(true); }}>New template</button>
+            </div>
+          )}
+          <SidePanel
+            open={showForm}
+            title={form.existing ? `Edit ${form.key}` : "New template"}
+            subtitle="Message copy with {{field}} placeholders"
+            onClose={closeForm}
+            busy={busy}
+            actions={
+              <>
+                <button type="button" className="ghost" onClick={closeForm}>Cancel</button>
+                <button type="submit" form="notify-form" disabled={busy}>{busy ? "Saving…" : "Save template"}</button>
+              </>
+            }
+          >
+            <form id="notify-form" className="card" onSubmit={save}>
               <h3>{form.existing ? `Edit ${form.key}` : "New template"}</h3>
               <div className="row">
                 <label>
@@ -158,12 +183,8 @@ export default function NotificationsPage() {
                 Body
                 <textarea value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} required />
               </label>
-              <div className="row">
-                <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save template"}</button>
-                <button type="button" className="ghost" onClick={() => setForm(EMPTY)}>Clear</button>
-              </div>
             </form>
-          )}
+          </SidePanel>
           <div className="card">
             <table>
               <thead>

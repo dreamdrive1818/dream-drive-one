@@ -3,10 +3,11 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { api, openPdf } from "../../lib/api";
-import { dateTime, label, paymentMethod, rupees as INR, toPaise } from "../../lib/format";
+import { PAY_METHODS, dateTime, isOfflinePayment, label, paymentMethod, rupees as INR, toPaise } from "../../lib/format";
 import { notify } from "../../lib/toast";
-import { PAY_METHODS } from "../../components/BookingPayments";
 import { ConfirmModal } from "../../components/Modal";
+import PaymentEditPanel from "../../components/PaymentEditPanel";
+import SidePanel from "../../components/SidePanel";
 
 function Tabs({ active, onChange }) {
   const tabs = [["payments", "Payments"], ["invoices", "Invoices"], ["deposits", "Deposits"], ["recon", "Reconciliation"]];
@@ -81,25 +82,37 @@ function OfflineModal({ onClose, onDone }) {
   }
 
   return (
-    <ConfirmModal open title="Record offline payment" confirmLabel="Record payment" busy={busy} disabled={!bookingId.trim() || !(Number(amount) > 0)} onConfirm={submit} onClose={onClose}>
+    <SidePanel
+      open
+      title="Payment received"
+      subtitle="Record cash, UPI, card, or bank transfer"
+      busy={busy}
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
+          <button type="button" disabled={busy || !bookingId.trim() || !(Number(amount) > 0)} onClick={submit}>{busy ? "Saving…" : "Save payment received"}</button>
+        </>
+      }
+    >
       <label>Booking ID<input value={bookingId} onChange={(e) => setBookingId(e.target.value)} placeholder="Booking ID starting with DD" autoFocus /></label>
-      <label>Amount (₹)<input type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+      <label>Amount received (₹)<input type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
       <div className="dd-form-grid">
         <label>
-          Type
+          Payment type
           <select value={kind} onChange={(e) => setKind(e.target.value)}>
             {["TOKEN", "BALANCE", "DEPOSIT", "EXTRA", "PENALTY"].map((k) => <option key={k} value={k}>{label(k)}</option>)}
           </select>
         </label>
         <label>
-          Method
+          Received via
           <select value={method} onChange={(e) => setMethod(e.target.value)}>
             {PAY_METHODS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
           </select>
         </label>
       </div>
       <label>Reference (optional)<input value={reference} onChange={(e) => setReference(e.target.value)} /></label>
-    </ConfirmModal>
+    </SidePanel>
   );
 }
 
@@ -107,6 +120,7 @@ function PaymentsTab() {
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
   const [refunding, setRefunding] = useState(null);
+  const [editing, setEditing] = useState(null);
   const [showOffline, setShowOffline] = useState(false);
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
@@ -138,7 +152,7 @@ function PaymentsTab() {
           <option value="">All statuses</option>
           {["SUCCESS", "CREATED", "PENDING", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED"].map((s) => <option key={s} value={s}>{label(s)}</option>)}
         </select>
-        <button type="button" style={{ marginLeft: "auto" }} onClick={() => setShowOffline(true)}>+ Record offline payment</button>
+        <button type="button" style={{ marginLeft: "auto" }} onClick={() => setShowOffline(true)}>+ Payment received</button>
       </div>
       {error && <p className="err">{error}</p>}
       <table>
@@ -157,15 +171,21 @@ function PaymentsTab() {
               <td>{(p.refunds || []).length ? p.refunds.map((r) => INR(r.amountPaise)).join(", ") : "—"}</td>
               <td className="muted">{dateTime(p.createdAt)}</td>
               <td>
-                {(p.status === "SUCCESS" || p.status === "PARTIALLY_REFUNDED") && (
-                  <button type="button" className="ghost sm danger-text" onClick={() => setRefunding(p)}>Refund</button>
-                )}
+                <div className="row">
+                  {isOfflinePayment(p) && (p.status === "SUCCESS" || p.status === "PARTIALLY_REFUNDED") ? (
+                    <button type="button" className="ghost sm" onClick={() => setEditing(p)}>Edit</button>
+                  ) : null}
+                  {(p.status === "SUCCESS" || p.status === "PARTIALLY_REFUNDED") && (
+                    <button type="button" className="ghost sm danger-text" onClick={() => setRefunding(p)}>Refund</button>
+                  )}
+                </div>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
       {refunding && <RefundModal payment={refunding} onClose={() => setRefunding(null)} onDone={async () => { await load(); setRefunding(null); }} />}
+      {editing && <PaymentEditPanel payment={editing} onClose={() => setEditing(null)} onDone={async () => { await load(); setEditing(null); }} />}
       {showOffline && <OfflineModal onClose={() => setShowOffline(false)} onDone={async () => { await load(); setShowOffline(false); }} />}
     </>
   );
